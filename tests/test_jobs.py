@@ -133,6 +133,9 @@ def test_single_job_completes_and_indexes_the_file(fake_router: FakeRouter) -> N
             [item_id] = done.library_item_ids
             item = h.db.get_item(item_id)
             assert item is not None and item.file_size == 1024 and item.ext == "mp4"
+            # The size shown for a finished job is the final file, not the last stream
+            # yt-dlp reported (a 4K video used to show its 29 MB audio track).
+            assert done.total_bytes == 1024 and done.downloaded_bytes == 1024
             names = [name for name, _ in drain(sub)]
             assert names[0] == "job" and "library" in names
 

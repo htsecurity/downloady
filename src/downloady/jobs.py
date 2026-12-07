@@ -452,6 +452,7 @@ class JobManager:
         for item in items:
             self._events.publish("library", {"action": "added", "item": item})
         current = self._current(job_id)
+        size = sum(item.file_size for item in items)
         completed: dict[str, object] = {
             "status": JobStatus.COMPLETED,
             "phase": JobPhase.DONE,
@@ -465,6 +466,8 @@ class JobManager:
             "kind": items[0].kind,
             "finished_at": utcnow(),
         }
+        if size > 0:  # the final file(s), not the last stream the engine reported
+            completed["total_bytes"] = completed["downloaded_bytes"] = size
         self._update(job_id, completed, frozenset({JobStatus.RUNNING, JobStatus.CANCELED}))
 
     # ------------------------------------------------------------------ collections
