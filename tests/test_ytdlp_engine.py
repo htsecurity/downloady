@@ -33,8 +33,8 @@ from downloady.engines.ytdlp import (
     TRUNCATED_WARNING,
     YtDlpEngine,
     available_heights,
+    claim_target,
     collection_type,
-    free_target,
     plan_download,
     save_thumbnail,
 )
@@ -191,16 +191,34 @@ class FakeYDL:
         stem = template.removesuffix(".%(ext)s").replace("%%", "%")
         path = Path(f"{stem}.{self.world.ext}")
         path.parent.mkdir(parents=True, exist_ok=True)
-        for extra in self.world.side_files:
-            Path(f"{stem}.{extra}").write_bytes(b"x")
+        side = [f"{stem}.{extra}" for extra in self.world.side_files]
+        for name in side:
+            Path(name).write_bytes(b"x")
+        self._report_files(side)
+        if self.world.during is not None:
+            self.world.during(Path(stem))
+        fmt = f"{stem}.f1.{self.world.ext}"
         for status in self.world.statuses:
             for hook in self.progress_hooks:
-                hook({**status, "filename": f"{stem}.f1.{self.world.ext}"})
+                hook({**status, "filename": fmt, "tmpfilename": f"{fmt}.part"})
         if self.world.fail_with is not None:
             raise self.world.fail_with
         path.write_bytes(b"media")
         download_info = {"filepath": str(path), **self.world.download_fields}
         return {**info, "requested_downloads": [download_info]}
+
+    def _report_files(self, names: list[str]) -> None:
+        """Side files (thumbnails, subtitles, parts) reach the engine like yt-dlp's
+        post-processor hooks report them."""
+        if not names:
+            return
+        status = {
+            "status": "started",
+            "postprocessor": "FakeFiles",
+            "info_dict": {"__files_to_move": dict.fromkeys(names)},
+        }
+        for hook in self.params.get("postprocessor_hooks", []):
+            hook(dict(status))
 
 
 class World:
@@ -214,6 +232,7 @@ class World:
         self.side_files: list[str] = []
         self.statuses: list[dict[str, Any]] = []
         self.fail_with: BaseException | None = None
+        self.during: Callable[[Path], None] | None = None  # runs mid-download with the stem
         self.download_fields: dict[str, Any] = {
             "width": 1920,
             "height": 1080,
@@ -628,12 +647,214 @@ def test_download_never_overwrites_an_existing_file(tmp_path: Path) -> None:
     assert (folder / "Synthetic 100% Clip [synthetic01].mkv").read_bytes() == b"old"
 
 
-def test_partial_files_do_not_count_as_existing(tmp_path: Path) -> None:
-    target = tmp_path / "Song"
-    tmp_path.joinpath("Song.f251.webm.part").write_bytes(b"x")
-    tmp_path.joinpath("Song.jpg").write_bytes(b"x")
+def test_partial_files_of_the_same_media_do_not_block_its_name(tmp_path: Path) -> None:
+    # The name carries the id: these files can only be this video's, so a retry resumes.
+    target = tmp_path / "Song [abc]"
+    tmp_path.joinpath("Song [abc].f251.webm.part").write_bytes(b"x")
+    tmp_path.joinpath("Song [abc].jpg").write_bytes(b"x")
 
-    assert free_target(target) == target
+    assert claim_target("job-1", target, "abc") == target
+
+
+@pytest.mark.parametrize("leftover", ["Song.f251.webm.part", "Song.en.vtt", "Song.jpg"])
+def test_any_file_blocks_a_name_without_the_media_id(tmp_path: Path, leftover: str) -> None:
+    # Another song with the same name left these: never resume or consume them.
+    tmp_path.joinpath(leftover).write_bytes(b"user data")
+
+    assert claim_target("job-1", tmp_path / "Song", "abc") == tmp_path / "Song (2)"
+    assert tmp_path.joinpath(leftover).read_bytes() == b"user data"
+
+
+@pytest.mark.parametrize("media_id", [None, "", "zzz"])
+def test_a_name_is_only_resumable_when_it_carries_this_media_id(
+    tmp_path: Path, media_id: str | None
+) -> None:
+    tmp_path.joinpath("Song [abc].mp4.part").write_bytes(b"x")
+
+    claimed = claim_target("job-1", tmp_path / "Song [abc]", media_id)
+
+    assert claimed == tmp_path / "Song [abc] (2)"
+
+
+def test_a_dangling_symlink_counts_as_a_finished_file(tmp_path: Path) -> None:
+    tmp_path.joinpath("Song [abc].mp4").symlink_to(tmp_path / "gone.mp4")
+
+    assert claim_target("job-1", tmp_path / "Song [abc]", "abc") == tmp_path / "Song [abc] (2)"
+
+
+def test_a_target_claimed_by_a_running_job_is_not_reused(tmp_path: Path) -> None:
+    target = tmp_path / "Song [abc]"
+
+    first = claim_target("job-a", target, "abc")
+    second = claim_target("job-b", target, "abc")
+
+    assert first == target
+    assert second == tmp_path / "Song [abc] (2)"
+
+
+class _RacingYDL(FakeYDL):
+    """Job A writes its file only after job B chose its target; then B fails."""
+
+    a_running = threading.Event()
+    b_chose = threading.Event()
+    a_done = threading.Event()
+
+    def process_ie_result(self, info: dict[str, Any], download: bool = True) -> dict[str, Any]:
+        if self.world.instances.index(self) == 0:  # job A
+            type(self).a_running.set()
+            assert type(self).b_chose.wait(5)
+            try:
+                return super().process_ie_result(info, download)
+            finally:
+                type(self).a_done.set()
+        type(self).b_chose.set()  # job B
+        assert type(self).a_done.wait(5)
+        stem = self.params["outtmpl"]["default"].removesuffix(".%(ext)s").replace("%%", "%")
+        Path(f"{stem}.f1.mp4.part").write_bytes(b"b")
+        self._report_files([f"{stem}.f1.mp4.part", f"{stem}.jpg"])
+        Path(f"{stem}.jpg").write_bytes(b"b")
+        raise DownloadError("ERROR: unable to download video data: HTTP Error 403")
+
+
+def test_same_video_in_two_jobs_never_deletes_the_other_jobs_file(tmp_path: Path) -> None:
+    # Arrange: the same video queued twice; B starts before A finishes, then B fails.
+    world = World({YT: video_info()})
+    engine = YtDlpEngine(
+        ydl_factory=lambda params: _RacingYDL(params, world),
+        thumbnail_saver=lambda url, folder, name: None,
+    )
+    results: dict[str, Any] = {}
+
+    def run(job_id: str) -> None:
+        try:
+            results[job_id] = engine.download(replace(_ctx(tmp_path), job_id=job_id))
+        except EngineError as exc:
+            results[job_id] = exc
+
+    thread_a = threading.Thread(target=run, args=("job-a",))
+    thread_b = threading.Thread(target=run, args=("job-b",))
+
+    # Act
+    thread_a.start()
+    assert _RacingYDL.a_running.wait(5)
+    thread_b.start()
+    thread_a.join()
+    thread_b.join()
+
+    # Assert: A's finished file survives B's failure cleanup; B used its own name.
+    a_file = Path(results["job-a"][0].file_path)
+    assert a_file.read_bytes() == b"media"
+    assert isinstance(results["job-b"], EngineError)
+    names = sorted(p.name for p in a_file.parent.iterdir())
+    assert names == [
+        "Synthetic 100% Clip [synthetic01] (2).f1.mp4.part",
+        "Synthetic 100% Clip [synthetic01].mp4",
+    ]
+
+
+def test_failure_cleanup_only_removes_files_this_job_wrote(tmp_path: Path) -> None:
+    # Arrange: another job finishes "<our stem>. Part 2.mp4" while we download.
+    world = World({YT: video_info()})
+    world.side_files = ["jpg"]
+    world.fail_with = DownloadError("ERROR: unable to download video data: HTTP Error 404")
+    foreign: list[Path] = []
+
+    def other_job_finishes(stem: Path) -> None:
+        path = stem.with_name(f"{stem.name}. Part 2.mp4")
+        path.write_bytes(b"other job")
+        foreign.append(path)
+
+    world.during = other_job_finishes
+
+    # Act
+    with pytest.raises(EngineError):
+        world.engine().download(_ctx(tmp_path))
+
+    # Assert
+    folder = tmp_path / "lib/Videos/youtube/Test Channel"
+    assert [p.name for p in folder.iterdir()] == [foreign[0].name]
+    assert foreign[0].read_bytes() == b"other job"
+
+
+@pytest.mark.parametrize("converted", ["mp3", "orig.m4a"])
+def test_cancel_during_a_renaming_post_processor_removes_its_output(
+    tmp_path: Path, converted: str
+) -> None:
+    # Arrange: like yt-dlp's ExtractAudio, the hooks only ever see the pre-run path;
+    # the cancel lands on its "finished" hook, after ffmpeg wrote the new file.
+    world = World({YT: video_info()})
+    world.ext = "m4a"
+    cancel = threading.Event()
+
+    def extract_audio(stem: Path) -> None:
+        source = stem.with_name(f"{stem.name}.m4a")
+        source.write_bytes(b"audio")
+        info = {"filepath": str(source)}
+        hooks = world.ydl.params["postprocessor_hooks"]
+        for hook in hooks:
+            hook({"status": "started", "postprocessor": "ExtractAudio", "info_dict": info})
+        stem.with_name(f"{stem.name}.{converted}").write_bytes(b"converted")
+        cancel.set()
+        for hook in hooks:
+            hook({"status": "finished", "postprocessor": "ExtractAudio", "info_dict": info})
+
+    world.during = extract_audio
+    folder = tmp_path / "lib/Audio/youtube/Test Channel"
+    folder.mkdir(parents=True)
+    kept = folder / "Synthetic 100% Clip [synthetic01] (2).mp3"
+    kept.write_bytes(b"not ours")
+
+    # Act
+    with pytest.raises(JobCancelledError):
+        world.engine().download(_ctx(tmp_path, preset=Preset.AUDIO_BEST, cancel_event=cancel))
+
+    # Assert: nothing of this job is left, so a retry gets the same name.
+    assert [p.name for p in folder.iterdir()] == [kept.name]
+    world.during = None
+    retry = world.engine().download(_ctx(tmp_path, preset=Preset.AUDIO_BEST))
+    assert Path(retry[0].file_path).name == "Synthetic 100% Clip [synthetic01].m4a"
+
+
+@pytest.mark.parametrize("sidecar", ["en.vtt", "jpg", "f1.mp4.part"])
+def test_download_without_the_id_in_the_name_never_reuses_another_files_sidecars(
+    tmp_path: Path, sidecar: str
+) -> None:
+    # Arrange: a user's (or another video's) file with exactly the rendered name.
+    world = World({YT: video_info()})
+    settings = _settings(tmp_path, templates={"video": "Videos/{title}"})
+    folder = tmp_path / "lib/Videos"
+    folder.mkdir(parents=True)
+    theirs = folder / f"Synthetic 100% Clip.{sidecar}"
+    theirs.write_bytes(b"user data")
+
+    # Act
+    items = world.engine().download(_ctx(tmp_path, settings=settings))
+
+    # Assert
+    assert Path(items[0].file_path).name == "Synthetic 100% Clip (2).mp4"
+    assert theirs.read_bytes() == b"user data"
+
+
+def test_failure_without_the_id_in_the_name_drops_partials_it_cannot_resume(
+    tmp_path: Path,
+) -> None:
+    # Arrange: a template without {id}: a kept .part would only block the retry.
+    world = World({YT: video_info()})
+    world.side_files = ["f1.mp4.part"]
+    world.fail_with = DownloadError("ERROR: unable to download video data: HTTP Error 404")
+    settings = _settings(tmp_path, templates={"video": "Videos/{title}"})
+
+    # Act
+    with pytest.raises(EngineError):
+        world.engine().download(_ctx(tmp_path, settings=settings))
+    world.fail_with, world.side_files = None, []
+    items = world.engine().download(_ctx(tmp_path, settings=settings))
+
+    # Assert
+    assert Path(items[0].file_path).name == "Synthetic 100% Clip.mp4"
+    assert [p.name for p in Path(items[0].file_path).parent.iterdir()] == [
+        "Synthetic 100% Clip.mp4"
+    ]
 
 
 def test_download_music_uses_track_metadata_and_music_format(tmp_path: Path) -> None:
@@ -755,7 +976,9 @@ def test_download_cancel_removes_partial_files(tmp_path: Path) -> None:
     # Arrange: a cancel arrives while yt-dlp is downloading.
     world = World({YT: video_info()})
     world.side_files = ["f1.mp4.part", "webp", "es.vtt"]
-    world.statuses = [{"status": "downloading", "downloaded_bytes": 1, "total_bytes": 9}]
+    world.statuses = [
+        {"status": "downloading", "downloaded_bytes": n, "total_bytes": 9} for n in (1, 2)
+    ]
     cancel = threading.Event()
     folder = tmp_path / "lib/Videos/youtube/Test Channel"
     folder.mkdir(parents=True)
@@ -765,7 +988,7 @@ def test_download_cancel_removes_partial_files(tmp_path: Path) -> None:
     stale.write_bytes(b"stale")
 
     def report(update: ProgressUpdate) -> None:
-        if update.phase is JobPhase.DOWNLOADING and update.title:
+        if update.phase is JobPhase.DOWNLOADING and update.downloaded_bytes is not None:
             cancel.set()
 
     ctx = replace(_ctx(tmp_path, cancel_event=cancel), report=report)
@@ -774,8 +997,8 @@ def test_download_cancel_removes_partial_files(tmp_path: Path) -> None:
     with pytest.raises(JobCancelledError):
         world.engine().download(ctx)
 
-    # Assert
-    assert sorted(p.name for p in folder.iterdir()) == ["Other video [x].mp4"]
+    # Assert: everything this job wrote is gone; files it did not write are untouched.
+    assert sorted(p.name for p in folder.iterdir()) == sorted([unrelated.name, stale.name])
 
 
 def test_download_cancel_prunes_empty_folders(tmp_path: Path) -> None:
@@ -1150,6 +1373,42 @@ def test_real_ytdlp_cancel_leaves_no_files(tmp_path: Path, media_server: str) ->
 
     library = tmp_path / "lib"
     assert not library.exists() or [p for p in library.rglob("*") if p.is_file()] == []
+
+
+@needs_ffmpeg
+def test_real_ytdlp_cancel_after_extract_audio_leaves_no_mp3(
+    tmp_path: Path, media_server: str
+) -> None:
+    # Arrange: Cancel lands while ffmpeg converts to mp3 (seen at ExtractAudio's
+    # "finished" hook, whose info still names the pre-conversion file).
+    cancel = threading.Event()
+
+    def cancel_after_extract_audio(status: dict[str, Any]) -> None:
+        if status.get("postprocessor") == "ExtractAudio" and status.get("status") == "finished":
+            cancel.set()
+
+    engine = _local_engine(media_server)
+    make_ydl = engine._factory
+
+    def factory(params: dict[str, Any]) -> Any:
+        hooks = [cancel_after_extract_audio, *params["postprocessor_hooks"]]
+        return make_ydl({**params, "postprocessor_hooks": hooks})
+
+    engine._factory = factory
+    ctx = _ctx(tmp_path, url=LOCAL_URL, preset=Preset.AUDIO_MP3, cancel_event=cancel)
+
+    # Act
+    with pytest.raises(JobCancelledError):
+        engine.download(ctx)
+    files_after_cancel = [p for p in (tmp_path / "lib").rglob("*") if p.is_file()]
+    retry = _local_engine(media_server).download(
+        _ctx(tmp_path, url=LOCAL_URL, preset=Preset.AUDIO_MP3)
+    )
+
+    # Assert
+    assert cancel.is_set()
+    assert files_after_cancel == []
+    assert Path(retry[0].file_path).name == "Local Synthetic 50% Test [local01].mp3"
 
 
 # --------------------------------------------------------------------------- network

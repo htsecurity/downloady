@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
-from collections.abc import Callable, Iterator, Mapping
+import threading
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -34,7 +36,13 @@ from downloady.models import (
     Preset,
     Settings,
 )
-from downloady.organizer import build_target, sanitize_component
+from downloady.organizer import (
+    build_target,
+    claim_path,
+    has_leftovers,
+    prune_empty_dirs,
+    sanitize_component,
+)
 from downloady.sources import detect_platform, is_audio_first
 
 log = logging.getLogger("downloady.engines.ytdlp")
@@ -110,12 +118,13 @@ class YtDlpEngine:
     def download(self, ctx: DownloadContext) -> list[NewLibraryItem]:
         ctx.check_cancelled()
         ctx.report(ProgressUpdate(phase=JobPhase.RESOLVING))
+        state = _DownloadState()
         params = {
             **base_params(ctx.settings),
             "extract_flat": "in_playlist",
-            "postprocessor_hooks": [make_postprocessor_hook(ctx)],
+            # The tracker goes first: the other hook raises on cancel.
+            "postprocessor_hooks": [state.on_postprocess, make_postprocessor_hook(ctx)],
         }
-        state = _DownloadState()
         try:
             with self._factory(params) as ydl:
                 return self._download(ydl, ctx, state)
@@ -124,7 +133,11 @@ class YtDlpEngine:
             cancelled = error.code is ErrorCode.CANCELED or ctx.cancel_event.is_set()
             if state.target is not None:
                 cleanup_leftovers(
-                    state.target, state.existing, ctx.settings, keep_partials=not cancelled
+                    state.target,
+                    state.existing,
+                    ctx.settings,
+                    keep_partials=state.resumable and not cancelled,
+                    created=state.created,
                 )
             if cancelled and not isinstance(error, JobCancelledError):
                 raise JobCancelledError from exc
@@ -151,9 +164,12 @@ class YtDlpEngine:
             ydl, build_ytdlp_options(preset, ctx.options, ctx.settings, is_music=is_music)
         )
         fields = template_fields(info, platform, kind, ctx.playlist_title)
-        target = free_target(build_target(ctx.settings, kind, fields))
+        media_id = _str(info.get("id"))
+        target = claim_target(ctx.job_id, build_target(ctx.settings, kind, fields), media_id)
         state.target, state.existing = target, _snapshot(target)
+        state.resumable = names_media(target, media_id)
         ydl.params["outtmpl"]["default"] = _escape_template(str(target)) + ".%(ext)s"
+        ydl.add_progress_hook(state.on_progress)  # first: the next hook raises on cancel
         ydl.add_progress_hook(_lazy_progress_hook(ctx, preset, info))
         ctx.check_cancelled()
         # Drop what the metadata pass added (requested_formats, filepath...), exactly like
@@ -169,11 +185,54 @@ class YtDlpEngine:
 
 
 class _DownloadState:
-    """What the cancel cleanup needs to know (filled once the target is chosen)."""
+    """What the failure/cancel cleanup needs: the target (once chosen), the names that
+    existed before, whether a retry can resume this target's partial files, and every
+    file yt-dlp reported writing for THIS job."""
 
     def __init__(self) -> None:
         self.target: Path | None = None
         self.existing: frozenset[str] = frozenset()
+        self.resumable = False
+        self._created: set[str] = set()
+        self._lock = threading.Lock()  # hooks may run on yt-dlp worker threads
+
+    @property
+    def created(self) -> frozenset[str]:
+        with self._lock:
+            return frozenset(self._created)
+
+    def _add(self, paths: Iterable[object]) -> None:
+        with self._lock:
+            self._created.update(str(p) for p in paths if isinstance(p, str | Path) and p)
+
+    def on_progress(self, status: Mapping[str, Any]) -> None:
+        """yt-dlp ``progress_hooks``: the file being downloaded and its ``.part``."""
+        self._add([status.get("filename"), status.get("tmpfilename")])
+
+    def on_postprocess(self, status: Mapping[str, Any]) -> None:
+        """yt-dlp ``postprocessor_hooks``: thumbnails, subtitles, formats to merge..."""
+        info = status.get("info_dict")
+        if isinstance(info, Mapping):
+            self._add(reported_files(info))
+
+
+def reported_files(info: Mapping[str, Any]) -> list[object]:
+    """Every file path an info dict says yt-dlp wrote or will write."""
+    found: list[object] = [info.get("filepath")]
+    merge = info.get("__files_to_merge")
+    if isinstance(merge, list):
+        found += merge
+    move = info.get("__files_to_move")
+    if isinstance(move, Mapping):
+        found += [*move.keys(), *move.values()]
+    subtitles = info.get("requested_subtitles")
+    entries = [
+        *(info.get("thumbnails") or []),
+        *(subtitles.values() if isinstance(subtitles, Mapping) else []),
+        *(info.get("requested_downloads") or []),
+    ]
+    found += [e.get("filepath") for e in entries if isinstance(e, Mapping)]
+    return found
 
 
 # --------------------------------------------------------------------------- inspect helpers
@@ -508,18 +567,35 @@ def _escape_template(path: str) -> str:
     return path.replace("%", "%%")
 
 
-def free_target(target: Path) -> Path:
-    """``target`` (no extension) or ``target (2)``... when a finished media file with that
-    name already exists. Partial files (.part/.ytdl) do not count, so retries resume."""
-    candidate, counter = target, 2
-    while _has_media(candidate):
-        candidate = target.with_name(f"{target.name} ({counter})")
-        counter += 1
-    return candidate
+def claim_target(owner: str, target: Path, media_id: str | None) -> Path:
+    """Reserve ``target`` (no extension) or ``target (2)``... for job ``owner``, skipping
+    names another running job holds.
+
+    When the name carries ``media_id`` (``Title [id]``), only a finished media file
+    blocks it: partial files and sidecars there belong to this same media, so a retry
+    resumes them (no other job can be writing them: it would hold the claim). Without
+    the id, ANY ``<name>.*`` file blocks it, so a different video never resumes or
+    consumes another one's partials or sidecars."""
+    taken = _has_media if names_media(target, media_id) else has_leftovers
+    return claim_path(owner, target, stem=True, taken=taken)
+
+
+def names_media(target: Path, media_id: str | None) -> bool:
+    """``target``'s name contains ``media_id`` as a whole token (as the templates'
+    ``[{id}]`` renders it)."""
+    if not media_id:
+        return False
+    token = re.escape(sanitize_component(media_id))
+    return re.search(rf"(?<![^\W_]){token}(?![^\W_])", target.name) is not None
 
 
 def _has_media(stem: Path) -> bool:
-    return any(stem.with_name(f"{stem.name}.{ext}").exists() for ext in _MEDIA_EXTS)
+    """A finished media file (even a dangling symlink) uses this name."""
+    return any(os.path.lexists(_media_file(stem, ext)) for ext in _MEDIA_EXTS)
+
+
+def _media_file(stem: Path, ext: str) -> Path:
+    return stem.with_name(f"{stem.name}.{ext}")
 
 
 def _snapshot(target: Path) -> frozenset[str]:
@@ -534,17 +610,29 @@ def _is_partial(name: str) -> bool:
 
 
 def cleanup_leftovers(
-    target: Path, existing: frozenset[str], settings: Settings, *, keep_partials: bool
+    target: Path,
+    existing: frozenset[str],
+    settings: Settings,
+    *,
+    keep_partials: bool,
+    created: frozenset[str],
 ) -> None:
-    """After a failed or canceled download, delete the files this job created next to
-    ``target`` (thumbnails, subtitles, split formats...). Partial files (.part/.ytdl) are
-    kept on failure so a retry resumes them, and deleted on cancel."""
+    """After a failed or canceled download, delete the files THIS job wrote next to
+    ``target`` (thumbnails, subtitles, split formats...): the names yt-dlp reported in
+    ``created`` and what it derives from them (``.part``, ``.ytdl``, ``-Frag``,
+    ``.temp``, ``.orig``), plus ``<target>.<media ext>``: a renaming post-processor
+    (ExtractAudio, VideoRemuxer...) reports its output only at the NEXT post-processor's
+    hook, and this job holds the claim on the name. Other files are never touched, even
+    with a similar name. Partial files are kept on failure when a retry can resume them
+    (``keep_partials``), and deleted otherwise."""
     parent, prefix = target.parent, target.name + "."
     if not parent.is_dir():
         return
+    reported = {Path(c).name for c in created if Path(c).parent == parent}
+    ours = frozenset(reported | {_media_file(target, ext).name for ext in _MEDIA_EXTS})
     for path in parent.iterdir():
         name = path.name
-        if not name.startswith(prefix) or not path.is_file():
+        if not name.startswith(prefix) or not path.is_file() or not _derived(name, ours):
             continue
         partial = _is_partial(name)
         if (partial and not keep_partials) or (not partial and name not in existing):
@@ -552,17 +640,24 @@ def cleanup_leftovers(
                 path.unlink()
             except OSError as exc:
                 log.warning("Could not remove %s: %s", path, exc)
-    _prune_empty_dirs(parent, Path(settings.download_dir).expanduser().resolve())
+    prune_empty_dirs(parent, Path(settings.download_dir).expanduser().resolve())
 
 
-def _prune_empty_dirs(folder: Path, root: Path) -> None:
-    current = folder
-    while current != root and current.is_relative_to(root):
-        try:
-            current.rmdir()  # only succeeds when empty
-        except OSError:
-            return
-        current = current.parent
+def _derived(name: str, ours: frozenset[str]) -> bool:
+    """``name`` is a reported file, or a file yt-dlp makes from one."""
+    return any(
+        name == own
+        or name.startswith((own + ".", own + "-Frag"))
+        or name in {_prepended(own, "temp"), _prepended(own, "orig")}
+        for own in ours
+    )
+
+
+def _prepended(name: str, tag: str) -> str:
+    """yt-dlp post-processors write ``x.temp.mp4`` while rewriting ``x.mp4``, and keep
+    the input as ``x.orig.m4a`` when converting to the same extension."""
+    base, dot, ext = name.rpartition(".")
+    return f"{base}.{tag}.{ext}" if dot else name
 
 
 def final_path(result: Mapping[str, Any], settings: Settings) -> Path:

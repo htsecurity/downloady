@@ -271,9 +271,9 @@ class MusicEngine:
         lyrics = self._lyrics(match.video_id) if ctx.settings.lyrics else None
         ctx.check_cancelled()
         tagger.tag_file(audio.path, track, cover, lyrics, album_fallback=match.album)
-        final = organizer.unique_path(Path(f"{target}{audio.path.suffix.lower()}"))
+        wanted = organizer.claim_path(ctx.job_id, Path(f"{target}{audio.path.suffix.lower()}"))
         try:
-            audio.path.rename(final)
+            final = organizer.move_no_overwrite(audio.path, wanted, ctx.job_id)
         except OSError as exc:
             raise EngineError(ErrorCode.DISK, f"Cannot move the file into place: {exc}") from exc
         _check_duration(final, track)

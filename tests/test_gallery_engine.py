@@ -314,8 +314,37 @@ def test_download_without_files_raises_the_gallery_dl_error(tmp_path: Path) -> N
     assert info.value.code is ErrorCode.LOGIN_REQUIRED
 
 
+def _part_dir(argv: Sequence[str]) -> Path:
+    options = [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "-o"]
+    [value] = [o.split("=", 1)[1] for o in options if o.startswith("part-directory=")]
+    return Path(value)
+
+
+def test_download_writes_partials_into_a_private_folder(tmp_path: Path) -> None:
+    # Arrange
+    runner = FakeRunner(_post_messages(2))
+    seen: list[bool] = []
+    runner.on_download = lambda folder: seen.append(_part_dir(runner.calls[-1]).is_dir())
+
+    # Act
+    _engine(runner).download(_ctx(tmp_path))
+
+    # Assert: one folder per job, inside the library, gone once the job ends.
+    part_dir = _part_dir(runner.calls[1])
+    assert "job-1" in part_dir.name
+    assert part_dir.is_relative_to((tmp_path / "lib").resolve())
+    assert seen and all(seen)
+    assert not part_dir.exists()
+    assert runner.calls[1][-3:] == [
+        "-D",
+        str((tmp_path / "lib/Images/instagram/synthetic.user").resolve()),
+        POST,
+    ]
+
+
 def test_download_cancel_removes_only_this_runs_files(tmp_path: Path) -> None:
-    # Arrange: an older file, and a file another job finishes in the same folder mid-run.
+    # Arrange: an older file, plus a finished file and a .part of another job that
+    # downloads into the same folder (same uploader) while this one runs.
     folder = tmp_path / "lib/Images/instagram/synthetic.user"
     folder.mkdir(parents=True)
     (folder / "older.jpg").write_bytes(b"keep")
@@ -323,7 +352,8 @@ def test_download_cancel_removes_only_this_runs_files(tmp_path: Path) -> None:
 
     def cancel_after_first(where: Path) -> None:
         (where / "other-job.jpg").write_bytes(b"foreign")
-        (where / "c.jpg.part").write_bytes(b"partial")
+        (where / "c.jpg.part").write_bytes(b"foreign partial")
+        (_part_dir(runner.calls[-1]) / "d.jpg.part").write_bytes(b"our partial")
         raise JobCancelledError
 
     runner.on_download = cancel_after_first
@@ -332,8 +362,9 @@ def test_download_cancel_removes_only_this_runs_files(tmp_path: Path) -> None:
     with pytest.raises(JobCancelledError):
         _engine(runner).download(_ctx(tmp_path))
 
-    # Assert: a.jpg (ours) and c.jpg.part are gone; the other job's file stays.
-    assert sorted(p.name for p in folder.iterdir()) == ["older.jpg", "other-job.jpg"]
+    # Assert: a.jpg and our partial are gone; the other job's files stay.
+    assert sorted(p.name for p in folder.iterdir()) == ["c.jpg.part", "older.jpg", "other-job.jpg"]
+    assert not _part_dir(runner.calls[-1]).exists()
 
 
 def test_download_metadata_pass_honours_cancel(tmp_path: Path) -> None:
@@ -462,3 +493,4 @@ def test_real_gallery_dl_downloads_a_direct_image(tmp_path: Path, image_server: 
     assert path.is_file() and path.suffix == ".png"
     assert path.is_relative_to((tmp_path / "lib/Images").resolve())
     assert items[0].kind is MediaKind.IMAGE
+    assert not (tmp_path / "lib/.downloady-parts").exists()

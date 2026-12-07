@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -30,7 +31,7 @@ from downloady.models import (
     Preset,
     Settings,
 )
-from downloady.organizer import build_target
+from downloady.organizer import build_target, prune_empty_dirs, sanitize_component
 from downloady.sources import detect_platform
 
 log = logging.getLogger("downloady.engines.gallery")
@@ -41,6 +42,7 @@ INSPECT_LIMIT = 200  # files listed at inspect time; more means "unknown count"
 POLL_INTERVAL = 0.2
 KILL_GRACE = 3.0
 SKIP_PREFIX = "# "
+PARTS_DIR = ".downloady-parts"  # per-job gallery-dl .part folders, inside the library
 _MSG_DIRECTORY = 2
 _MSG_URL = 3
 _MSG_QUEUE = 6
@@ -158,15 +160,22 @@ class GalleryEngine:
             {"platform": platform, "uploader": meta.uploader, "title": meta.title},
         )
         folder.mkdir(parents=True, exist_ok=True)
-        before = frozenset(p.name for p in folder.iterdir())
+        parts = part_dir(ctx.settings, ctx.job_id)
+        parts.mkdir(parents=True, exist_ok=True)
         ctx.report(ProgressUpdate(phase=JobPhase.DOWNLOADING, title=meta.title))
         progress = _FileProgress(ctx, meta.count)
-        argv = [*base_command(ctx.settings), "-D", str(folder), ctx.url]
+        argv = [
+            *base_command(ctx.settings),
+            *("-o", f"part-directory={parts}"),
+            *("-D", str(folder), ctx.url),
+        ]
         try:
             result = self._run(argv, DOWNLOAD_TIMEOUT, ctx.cancel_event, progress.on_line)
         except JobCancelledError:
-            _remove_own_files(folder, before, progress.reported)
+            _remove_own_files(folder, progress.reported)
             raise
+        finally:
+            _remove_part_dir(parts, ctx.settings)
         files = downloaded_files(result.stdout, folder)
         if not files:
             raise _failure(result, "gallery-dl found no files to download")
@@ -407,17 +416,26 @@ def downloaded_files(lines: Sequence[str], folder: Path) -> list[Path]:
     return new or skipped
 
 
-def _remove_own_files(folder: Path, before: frozenset[str], reported: Sequence[str]) -> None:
-    """On cancel: delete the files this run reported plus new ``.part`` files. Other jobs
-    may be writing into the same folder (same uploader), so nothing else is touched."""
+def part_dir(settings: Settings, job_id: str) -> Path:
+    """``<library>/.downloady-parts/<job>``: gallery-dl writes this job's ``.part`` files
+    there (same disk, so finishing a file is a rename), never next to other jobs'."""
+    root = Path(settings.download_dir).expanduser().resolve()
+    return root / PARTS_DIR / sanitize_component(job_id)
+
+
+def _remove_part_dir(parts: Path, settings: Settings) -> None:
+    """Partials are private to the job, so the whole folder goes when it ends."""
+    shutil.rmtree(parts, ignore_errors=True)
+    prune_empty_dirs(parts.parent, Path(settings.download_dir).expanduser().resolve())
+
+
+def _remove_own_files(folder: Path, reported: Sequence[str]) -> None:
+    """On cancel: delete the files this run reported. Other jobs may be writing into the
+    same folder (same uploader), so nothing else is touched; partials live in the job's
+    own part folder."""
     root = folder.resolve()
     own = {Path(line).resolve() for line in reported if not line.startswith(SKIP_PREFIX)}
-    partial = {
-        path.resolve()
-        for path in folder.iterdir()
-        if path.name.endswith(".part") and path.name not in before
-    }
-    for path in own | partial:
+    for path in own:
         if not path.is_relative_to(root) or not path.is_file():
             continue
         try:

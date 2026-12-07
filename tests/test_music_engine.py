@@ -21,12 +21,14 @@ from downloady.models import (
     JobOptions,
     JobPhase,
     MediaKind,
+    NewLibraryItem,
     Preset,
     Settings,
     TrackMeta,
 )
 from downloady.music.http import MusicCollection, fetch_bytes
 from downloady.music.matcher import MatchResult
+from downloady.organizer import claim_path
 
 FFMPEG = shutil.which("ffmpeg")
 JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x00" * 16 + b"\xff\xd9"
@@ -329,6 +331,49 @@ def test_download_never_overwrites_an_existing_file(harness: Harness) -> None:
     assert Path(first.file_path).name == "07 - Paper Lanterns.opus"
     assert Path(second.file_path).name == "07 - Paper Lanterns (2).opus"
     assert Path(first.file_path).is_file() and Path(second.file_path).is_file()
+
+
+def test_download_skips_a_name_another_job_has_claimed(harness: Harness) -> None:
+    # Arrange: another running job (a different song with the same artist and title,
+    # e.g. both in "Singles") already holds the final name.
+    entry = EntryMeta(url="u", track=_track())
+    taken = (
+        Path(harness.settings.download_dir).resolve()
+        / "Music/Nova Fieldhouse/Harbour Lights/07 - Paper Lanterns.opus"
+    )
+    claim_path("other-job", taken)
+
+    # Act
+    item = harness.engine().download(harness.ctx(entry=entry))[0]
+
+    # Assert
+    assert Path(item.file_path).name == "07 - Paper Lanterns (2).opus"
+
+
+def test_download_passes_a_dangling_symlink_at_the_final_name(harness: Harness) -> None:
+    # Arrange: the old file was moved to a disk that is not mounted; its link stayed.
+    entry = EntryMeta(url="u", track=_track())
+    folder = Path(harness.settings.download_dir).resolve() / "Music/Nova Fieldhouse/Harbour Lights"
+    folder.mkdir(parents=True)
+    link = folder / "07 - Paper Lanterns.opus"
+    link.symlink_to(folder / "unmounted" / "07 - Paper Lanterns.opus")
+    items: list[NewLibraryItem] = []
+    worker = threading.Thread(
+        target=lambda: items.extend(harness.engine().download(harness.ctx(entry=entry))),
+        daemon=True,
+    )
+
+    # Act
+    worker.start()
+    worker.join(10)
+
+    # Assert
+    assert not worker.is_alive(), "download never finished (endless loop)"
+    assert Path(items[0].file_path).name == "07 - Paper Lanterns (2).opus"
+    assert link.is_symlink()
+    assert sorted(p.name for p in folder.iterdir()) == sorted(
+        [link.name, "07 - Paper Lanterns (2).opus"]
+    )
 
 
 @pytest.mark.parametrize(

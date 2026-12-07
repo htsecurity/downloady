@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import logging
 import mimetypes
 import re
@@ -25,7 +26,7 @@ from downloady.models import (
     Preset,
     Settings,
 )
-from downloady.organizer import build_target, sanitize_component, unique_path
+from downloady.organizer import build_target, claim_path, move_no_overwrite, sanitize_component
 from downloady.sources import detect_platform
 
 log = logging.getLogger("downloady.engines.direct")
@@ -34,6 +35,7 @@ PLATFORM = "direct"
 TIMEOUT = 15.0
 CHUNK_SIZE = 256 * 1024
 REPORT_INTERVAL = 0.25  # seconds between progress reports
+NAME_MAX_BYTES = 255  # longest file name on ext4/btrfs/ZFS (Linux, Docker, NAS)
 HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 GENERIC_TYPES = frozenset({"", "application/octet-stream", "binary/octet-stream"})
 FALLBACK_NAME = "download"
@@ -59,7 +61,7 @@ class RemoteFile:
 
 
 class DirectEngine:
-    """Downloads a single file over HTTP(S), streaming to ``<name>.part`` first."""
+    """Downloads a single file over HTTP(S), streaming to ``<name>.<job>.part`` first."""
 
     name = "direct"
 
@@ -86,6 +88,7 @@ class DirectEngine:
             platform_name=host,
             engine=self.name,
             kind=remote.kind,
+            media_id=url,  # a plain file has no other identity: same link, same file
             title=remote.name,
             uploader=host,
             suggested_preset=Preset.AUTO,  # presets do not apply to plain files
@@ -98,15 +101,23 @@ class DirectEngine:
         with self._client() as client, _http_errors(), client.stream("GET", ctx.url) as response:
             remote = remote_file(response)
             ctx.report(ProgressUpdate(phase=JobPhase.DOWNLOADING, title=remote.name))
-            final = unique_path(target_folder(ctx.settings, remote, ctx.url) / remote.name)
-            part = final.with_name(final.name + ".part")
+            folder = target_folder(ctx.settings, remote, ctx.url)
+            _remove_own_parts(folder, ctx.job_id)
+            final = claim_path(ctx.job_id, folder / remote.name)
+            part = _part_path(final, ctx.job_id)
             try:
                 _stream_to(response, part, remote.size, ctx)
             except BaseException:
                 part.unlink(missing_ok=True)
                 raise
-        path = unique_path(final)
-        part.replace(path)
+        try:
+            path = move_no_overwrite(part, final, ctx.job_id)
+        except EngineError:
+            part.unlink(missing_ok=True)
+            raise
+        except OSError as exc:
+            part.unlink(missing_ok=True)
+            raise EngineError(ErrorCode.DISK, f"Cannot move the file into place: {exc}") from exc
         ctx.report(ProgressUpdate(phase=JobPhase.DONE, progress=1.0))
         return [
             NewLibraryItem(
@@ -115,6 +126,7 @@ class DirectEngine:
                 title=Path(remote.name).stem or remote.name,
                 platform=PLATFORM,
                 source_url=ctx.url,
+                media_id=ctx.url,
                 uploader=urlsplit(remote.url).hostname,
             )
         ]
@@ -220,13 +232,40 @@ def target_folder(settings: Settings, remote: RemoteFile, source_url: str) -> Pa
     return target
 
 
+def _part_suffix(job_id: str) -> str:
+    return f".{sanitize_component(job_id)}.part"
+
+
+def _part_path(final: Path, job_id: str) -> Path:
+    """``<name>.<job>.part``: private to one job, so two jobs never share a part file.
+    The name is cut (on a character boundary) so the whole part name fits NAME_MAX."""
+    suffix = _part_suffix(job_id)
+    room = NAME_MAX_BYTES - len(suffix.encode())
+    head = final.name.encode()[:room].decode("utf-8", errors="ignore")
+    return final.with_name(head + suffix)
+
+
+def _remove_own_parts(folder: Path, job_id: str) -> None:
+    """Delete part files THIS job left in ``folder`` (a crash, then the same job resumed),
+    so they neither block its name nor stay behind. Job ids are unique: never another
+    job's file."""
+    if not folder.is_dir():
+        return
+    for stale in folder.glob("*" + glob.escape(_part_suffix(job_id))):
+        try:
+            stale.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("Could not remove stale part file %s: %s", stale, exc)
+
+
 def _stream_to(
     response: httpx.Response, part: Path, total: int | None, ctx: DownloadContext
 ) -> None:
     part.parent.mkdir(parents=True, exist_ok=True)
+    part.unlink(missing_ok=True)  # only this job ever uses this name (a crash leftover)
     started = last_report = time.monotonic()
     done = 0
-    with part.open("wb") as handle:
+    with part.open("xb") as handle:
         for chunk in response.iter_bytes(CHUNK_SIZE):
             if ctx.cancel_event.is_set():
                 raise JobCancelledError
