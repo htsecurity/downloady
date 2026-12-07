@@ -242,6 +242,7 @@ export const es = {
   "detail.download": "Descargar archivo",
   "detail.delete": "Eliminar",
   "detail.missing": "El archivo se ha movido o borrado fuera de Downloady.",
+  "detail.unplayable": "Tu navegador no puede reproducir este formato aquí. Usa «Descargar archivo» o «Mostrar en carpeta» para abrirlo con tu reproductor.",
   "detail.noPreview": "Este tipo de archivo no se puede previsualizar.",
   "detail.field.platform": "Plataforma",
   "detail.field.kind": "Tipo",

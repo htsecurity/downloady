@@ -1,4 +1,4 @@
-import { Download, ExternalLink, FolderOpen, Trash, TriangleExclamationPoint, X } from "lucide-react";
+import { Download, ExternalLink, FolderOpen, Trash, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useLibraryItem, useReveal, useSystem } from "../../api/queries.ts";
 import type { LibraryItem } from "../../api/schemas.ts";
@@ -9,45 +9,12 @@ import { Button } from "../../components/ui/Button.tsx";
 import { IconButton } from "../../components/ui/IconButton.tsx";
 import { Modal } from "../../components/ui/Modal.tsx";
 import { Skeleton } from "../../components/ui/Skeleton.tsx";
-import { Thumb } from "../../components/ui/Thumb.tsx";
 import type { MessageKey } from "../../i18n/es.ts";
 import { apiErrorMessage, kindKey, platformLabel } from "../../i18n/messages.ts";
 import { useI18n } from "../../i18n/useI18n.ts";
 import { formatBytes, formatDateTime, formatDuration } from "../../lib/format.ts";
 import { DeleteDialog } from "./DeleteDialog.tsx";
-import { itemThumbnail } from "./libraryText.ts";
-
-function Player({ item }: { item: LibraryItem }) {
-  const { t } = useI18n();
-  const src = libraryFileUrl(item.id);
-  if (item.missing) {
-    return (
-      <p className="flex gap-2 rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
-        <TriangleExclamationPoint aria-hidden className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
-        {t("detail.missing")}
-      </p>
-    );
-  }
-  if (item.kind === "video") {
-    return (
-      <video controls preload="metadata" src={src} poster={itemThumbnail(item) ?? undefined} className="aspect-video w-full rounded-md bg-black">
-        <track kind="captions" />
-      </video>
-    );
-  }
-  if (item.kind === "music" || item.kind === "audio") {
-    return (
-      <div className="flex flex-col gap-4">
-        <Thumb src={itemThumbnail(item)} kind={item.kind} className="mx-auto aspect-square w-full max-w-72 rounded-lg" iconClassName="size-12" />
-        <audio controls preload="metadata" src={src} className="w-full" />
-      </div>
-    );
-  }
-  if (item.kind === "image") {
-    return <img src={src} alt={item.title} className="max-h-[60vh] w-full rounded-md bg-surface-2 object-contain" />;
-  }
-  return <p className="rounded-md bg-surface-2 p-4 text-sm text-fg-muted">{t("detail.noPreview")}</p>;
-}
+import { Player } from "./Player.tsx";
 
 function Row({ label, children }: { label: MessageKey; children: ReactNode }) {
   const { t } = useI18n();

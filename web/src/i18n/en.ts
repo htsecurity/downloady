@@ -240,6 +240,7 @@ export const en: Messages = {
   "detail.download": "Download file",
   "detail.delete": "Delete",
   "detail.missing": "The file was moved or deleted outside Downloady.",
+  "detail.unplayable": "Your browser can't play this format here. Use “Download file” or “Show in folder” to open it in your player.",
   "detail.noPreview": "This file type can't be previewed.",
   "detail.field.platform": "Platform",
   "detail.field.kind": "Type",
