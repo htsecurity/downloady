@@ -141,3 +141,19 @@ def test_templates_refuse_hidden_folders() -> None:
     with pytest.raises(ValueError, match="hidden"):
         PathTemplates(video="Videos/.config/{title}")
     assert PathTemplates(file="Files/{platform}").file == "Files/{platform}"
+
+
+def test_filesystem_root_is_refused_as_download_dir() -> None:
+    with pytest.raises(SettingsError, match="not allowed"):
+        ensure_writable_dir("/")
+
+
+def test_sensitive_reason_covers_files_under_home_library(downloady_dirs: Dirs) -> None:
+    import sys
+
+    from downloady.safety import sensitive_reason
+
+    if sys.platform == "darwin":
+        assert sensitive_reason(Path.home() / "Library" / "LaunchAgents" / "x.plist")
+    assert sensitive_reason(downloady_dirs.downloads / "Videos" / ".hidden" / "a.mp4")
+    assert sensitive_reason(downloady_dirs.downloads / "Videos" / "a.mp4") is None
