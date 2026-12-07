@@ -17,7 +17,29 @@
   <a href="#faq">FAQ</a>
 </p>
 
-<!-- SCREENSHOTS -->
+<p align="center">
+  <img src="docs/screenshots/en/download.webp" width="900" alt="Downloady: a Spotify link pasted, with the track preview and the format choices">
+</p>
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/en/queue.webp" alt="Queue: an album and a 4K film downloading live, with speed and time left"></td>
+    <td><img src="docs/screenshots/en/library.webp" alt="Library: videos, music, a picture and a PDF with filters and search"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/en/detail.webp" alt="Details panel playing a 1080p AV1 video in the browser"></td>
+    <td><img src="docs/screenshots/en/settings.webp" alt="Settings: quality, music tagging, playlists and extras"></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/en/phone-download.webp" width="220" alt="Download screen on a phone">
+  <img src="docs/screenshots/en/phone-library.webp" width="220" alt="Music library on a phone">
+  <img src="docs/screenshots/en/popup.webp" width="260" alt="Browser extension popup sending a Deezer album to Downloady">
+</p>
+
+<sub>All media in the screenshots is freely licensed: Blender open movies (CC BY), Kevin MacLeod (CC BY),
+Popeye for President (public domain, Internet Archive), a Wikimedia Commons poster and a W3C test PDF.</sub>
 
 ## Why Downloady
 
@@ -29,7 +51,8 @@
   video and the best audio stream as they are (4K/8K, HDR, 60 fps, Opus/AAC) and merges them losslessly.
   If you want maximum compatibility, MP4 (H.264) and MP3 320 are one click away.
 - **Organised for you.** `Music/Artist/Album/01 - Title.opus` and `Videos/youtube/Channel/Title [id].mkv`.
-  Tags, covers, lyrics and chapters are embedded. Playlists also get `.m3u8` files, and duplicates are skipped.
+  Tags and covers are embedded, plus lyrics and chapters when the source has them. Playlists and albums also
+  get `.m3u8` files, and anything already in your library is skipped.
   A searchable library lets you play anything in the browser.
 - **Local and private.** It runs on your computer and binds to `127.0.0.1` only. There are no accounts,
   no telemetry, no ads and no cloud. Fonts and the UI are bundled.
@@ -60,8 +83,9 @@ You need **Python 3.11+** and **ffmpeg**.
    downloady
    ```
 
-   Your browser opens at <http://127.0.0.1:9797>. In Chrome or Edge you can also install it as an
-   app: **⋮ → Cast, save and share → Install page as app**.
+   Your browser opens Downloady with a private link that signs it in (the link is also printed in the
+   terminal; run `downloady token` if you ever need the key again). In Chrome or Edge you can also install
+   it as an app: **⋮ → Cast, save and share → Install page as app**.
 
 The JavaScript runtime that YouTube now requires (Deno) is installed automatically with Downloady.
 
@@ -69,11 +93,19 @@ The JavaScript runtime that YouTube now requires (Deno) is installed automatical
 
 ```bash
 git clone https://github.com/htsecurity/downloady && cd downloady
-docker compose up -d
+mkdir -p downloads data          # create them yourself, or Docker creates them owned by root
+docker compose up -d --build
 ```
 
-Files land in `./downloads`. Run `docker compose exec downloady downloady token` to get the
-extension pairing token.
+Files land in `./downloads`. Open the link from `docker compose logs downloady` (or paste the key from
+`docker compose exec downloady downloady token` on the connect screen). The port is published on
+`127.0.0.1` only. On Linux, set the `UID`/`GID` build args in `compose.yaml` to your user so the files are
+yours. On macOS with Colima, keep the folder inside your home folder (Colima only shares that).
+
+To use it from other devices (NAS), publish the port on the LAN address (for example
+`192.168.1.20:9797:9797`), list every name or IP you type in the browser in `DOWNLOADY_ALLOWED_HOSTS`, and
+open the logged link with that address instead of `127.0.0.1` (or paste the key). If you change the host
+port, change it in the link too.
 
 ## Browser extension
 
@@ -85,8 +117,9 @@ and select the `extension` folder.
 **Firefox:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and pick
 `extension/manifest.json`.
 
-To pair it, open Downloady once at <http://127.0.0.1:9797>. The extension connects by itself. You can also
-paste the token from **Settings → Extension** into the extension's options page.
+To pair it, open Downloady once in the same browser (from the link `downloady` opens or prints, or by
+pasting the key from `downloady token` on its connect screen). The extension connects by itself. You can also paste the key from **Settings → Browser extension** into the extension's
+options page.
 
 ## Command line
 
@@ -119,19 +152,46 @@ on **YouTube Music**, checking artist, title and duration. It downloads that aud
 service's metadata and cover. The YouTube Music link it used is stored and shown next to every song, so you
 can always check the match.
 
-So audio quality is YouTube Music's, not Spotify's. That usually means Opus ~160 kbps, or AAC 256 kbps if you
-enable browser cookies from a YouTube Premium account. No API keys or Spotify account are needed. Spotify only
+So audio quality is YouTube Music's, not Spotify's: usually Opus ~130–160 kbps or AAC ~128–160 kbps
+(YouTube Premium accounts can get higher-bitrate streams when you give Downloady their cookies). No API keys or Spotify account are needed. Spotify only
 publishes the first **100 tracks** of a playlist without logging in. When a playlist is longer, Downloady marks
 it as **truncated** and tells you.
 
 ## Settings worth knowing
 
-- **Browser cookies.** If YouTube says *"Sign in to confirm you're not a bot"* (common on VPNs), or a video is
-  age-restricted or members-only, pick your browser in **Settings → Browser cookies**. yt-dlp reads the cookies
-  locally, and they never leave your machine.
+- **Cookies.** If YouTube says *"Sign in to confirm you're not a bot"* (common on VPNs), or a video is
+  age-restricted or members-only, open **Settings → Browser cookies** and either pick your browser or give the path of
+  a `cookies.txt` file (Netscape format, exported with a cookies.txt browser extension). The file wins over the
+  browser and is only ever read, never rewritten. On macOS a file is the reliable option, because the system's
+  privacy protection often blocks reading browser cookie stores. Cookies stay on your machine.
 - **Folder layout.** Edit the templates (`{artist}`, `{album}`, `{title}`, `{uploader}`, `{platform}`, ...).
   You see a live example as you type.
 - **Subtitles, SponsorBlock, maximum resolution and parallel downloads** are all in Settings.
+
+## Tested for real
+
+Besides the automated suites (Python, web UI and extension), every release candidate is run against the real
+sites. For 0.1.0, on macOS:
+
+| Link | Result |
+|---|---|
+| YouTube, Big Buck Bunny 4K (`Video, best quality`) | 3840×2160 AV1 60 fps + audio, 733 MB, not re-encoded |
+| YouTube, Caminandes 3 | 1080p AV1 + Opus in MKV, cover embedded, plays in the browser |
+| YouTube playlist (20 videos, `Compatible`, max 360p) | 20 × H.264/AAC MP4, playlist `.m3u8` in order |
+| YouTube with subtitles on | English and Spanish subtitles embedded |
+| Spotify track (Kevin MacLeod) | Matched on YouTube Music, Opus with Spotify tags and a 2000×2000 cover |
+| Deezer albums (4–9 tracks) | `Music/Kevin MacLeod/<Album>/01 - Title.opus` + `.m3u8` |
+| Deezer single, `MP3 320` | 320 kbps MP3 with cover |
+| SoundCloud (CC track) | AAC 160 kbps, the best stream offered |
+| Internet Archive film | Best derivative, tagged with the real creator |
+| Wikimedia Commons picture, W3C PDF | Sorted into `Images/` and `Files/` |
+| Browser extension (Chromium) | Pairs from the app, sends the open page, job completes |
+| Docker image (built and run with `compose.yaml`'s mounts) | YouTube video saved to the mounted `downloads/` folder |
+
+Also checked: cancel removes partial files, retry resumes, duplicates are skipped, deleting moves the file to
+the system trash, and the UI at 375, 768, 1024 and 1440 px wide in English and Spanish. Not yet run for real:
+the Firefox build, Windows and Linux, cookie-protected YouTube videos, and `docker compose` itself (the image
+was built and run with plain `docker`).
 
 ## Development
 
@@ -142,7 +202,7 @@ uv run downloady serve       # API + built UI on :9797
 pnpm --filter downloady-web dev   # UI with hot reload on :5173 (proxies /api)
 ```
 
-Checks: `uv run ruff check . && uv run mypy && uv run pytest` and `pnpm check`.
+Checks: `uv run ruff check . && uv run mypy && uv run pytest` and `pnpm -r check`.
 Network tests: `uv run pytest -m network`. See [RUN.md](RUN.md), [docs/architecture.md](docs/architecture.md)
 and [docs/api.md](docs/api.md).
 

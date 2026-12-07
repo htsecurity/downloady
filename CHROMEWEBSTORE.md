@@ -33,7 +33,7 @@ Qué puedes hacer:
 
 Cómo empezar:
 1. Instala Downloady en tu ordenador (https://github.com/htsecurity/downloady) y ejecútalo.
-2. Pulsa el icono de la extensión y luego «Conectar». Se abrirá Downloady y la extensión se vinculará sola.
+2. Pulsa el icono de la extensión y luego «Conectar». Se abrirá Downloady: si ya lo usas en este navegador, la extensión se vinculará sola; si no, pega en su pantalla de conexión el código que muestra `downloady token`.
 3. Ve a cualquier vídeo o canción y pulsa un modo de descarga.
 
 Privacidad: la extensión solo habla con Downloady en tu propio ordenador (127.0.0.1 o localhost). No recoge datos, no tiene analítica y no envía nada a terceros. La descarga la hace Downloady en tu equipo; la extensión solo le pasa el enlace.
@@ -57,7 +57,7 @@ What you can do:
 
 Getting started:
 1. Install Downloady on your computer (https://github.com/htsecurity/downloady) and start it.
-2. Click the extension icon, then "Connect". Downloady opens and the extension pairs by itself.
+2. Click the extension icon, then "Connect". Downloady opens: if you already use it in this browser, the extension pairs by itself; otherwise paste the code shown by `downloady token` on its connect screen.
 3. Go to any video or song and pick a download mode.
 
 Privacy: the extension only talks to Downloady on your own computer (127.0.0.1 or localhost). It collects no data, has no analytics and sends nothing to third parties. Downloady does the download on your machine; the extension only hands it the link.
@@ -144,8 +144,7 @@ Firefox: the manifest declares `data_collection_permissions: { "required": ["non
 ## Privacy Policy
 
 **Privacy Policy URL** [REQUIRED]
-TODO: publish a privacy policy page (for example `docs/privacy.md` served by GitHub Pages)
-with the text of the "Privacy & Data Use" section above, then put its URL here.
+https://github.com/htsecurity/downloady/blob/main/docs/privacy.md (source: [`docs/privacy.md`](docs/privacy.md)).
 
 ## Distribution
 
@@ -155,10 +154,11 @@ with the text of the "Privacy & Data Use" section above, then put its URL here.
 ## Developer Info
 
 **Publisher Name** [REQUIRED]
-TODO (publisher account name).
+htsecurity
 
 **Contact Email** [REQUIRED]
-TODO (public contact address for the listing).
+Set in the Developer Dashboard by the account owner at publish time. Use a public address made for the
+project, not a personal one. It is deliberately not written in this repository.
 
 **Support URL / Email** [RECOMMENDED]
 https://github.com/htsecurity/downloady/issues
@@ -192,8 +192,9 @@ same manifest.
 
 ### Known Issues / Limitations
 - The extension does nothing on its own: it needs the free Downloady app running on the
-  same computer. Reviewers can install it with `uv tool install git+https://github.com/htsecurity/downloady` or run it with Docker (`docker compose up -d`), and
-  pair by clicking "Connect" in the popup.
+  same computer. Reviewers can install it with `uv tool install git+https://github.com/htsecurity/downloady` or run it with Docker (`docker compose up -d --build`), then
+  click "Connect" in the popup and paste the code from `downloady token` (or the link Downloady prints)
+  on the connect screen; the extension pairs by itself.
 - Feedback for right-click and shortcut downloads is a short badge on the toolbar icon
   (✓ green / ! red, with a tooltip), because the extension does not request the
   notifications permission.

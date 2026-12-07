@@ -23,7 +23,8 @@ CLI `downloady get` ┘          │              │                 ├── 
   yt-dlp and tagged with the service's metadata and cover. The match URL is stored and shown.
 - **Local and private.** Binds to 127.0.0.1, no telemetry, no external fonts/CDNs in the UI.
 - **Organised.** Music/Artist/Album/NN - Title, Videos/Platform/Channel/Title [id], embedded
-  tags + cover, an SQLite index for search, dedupe by (platform, media id, audio|video).
+  tags + cover, an SQLite index for search, dedupe by (platform, media id, family:
+  audio|video|image|file); galleries are never skipped (gallery-dl skips files on disk).
 
 ## Module ownership and interfaces
 
@@ -98,9 +99,37 @@ Flow for one top-level job:
    finish: `completed` if at least one child completed/skipped, else `failed`. With
    `settings.playlist_m3u`, the parent writes `Playlists/<title>.m3u8` in entry order for its
    music, audio and video items (images and plain files are left out).
-3. Single item → dedupe check `(platform, media_id, audio|video)` against the library when
-   `skip_existing` (→ `skipped`, linking the existing item), else `engine.download(ctx)` in a
-   thread; returned `NewLibraryItem`s are inserted, job → `completed`.
+3. Single item → when the job has a media id and a dedupe family (`dedupe_family`: audio,
+   video, image or file), it first waits until no other job with the same
+   `(platform, media_id, family)` is running, so twins (the same URL sent twice, one video
+   in two playlists) run one after the other. This wait happens even with `skip_existing`
+   off. Then, with `skip_existing` on, it looks the media up in the library
+   (`find_existing`: exact media id, same family, file still on disk) and on a hit ends
+   `skipped`, linking the existing item. Gallery jobs (`engine == "gallery"`) skip that
+   lookup and always run: gallery-dl skips files already on disk, so adding a gallery
+   again finishes a partial one or picks up new posts of a profile, and never stops on
+   one post that is already in the library. Otherwise `engine.download(ctx)` runs in a
+   thread, and so does indexing (`Database.index_file`, one transaction per file, so two
+   jobs reporting the same file at once, such as a post and a listing that contains it,
+   never both add a row). For each returned `NewLibraryItem`, every row already naming
+   that file is looked at: the same path, or on a case-insensitive disk (macOS, Windows)
+   the same file under another case (`file_path COLLATE NOCASE` candidates, confirmed with
+   `samefile`; ASCII case only). A file keeps one row: the oldest of those rows that
+   describes the same media (same platform and media id, ignoring a gallery's `:<n>` file
+   suffix; for a gallery job also any row the same `source_url` gave, because a profile's
+   gallery id is its first post's and changes when a post is added), else the oldest row
+   there (other media: the file was deleted before a new download took the name, or a
+   listing re-reports the files of a post downloaded before). That row is rewritten in
+   place: it keeps its id and date, so every job that links to it still opens it, and
+   takes everything else from the new download (metadata, source URL, path, size,
+   thumbnail, job), so no row keeps old metadata for the bytes there now. Only a row of
+   the same media keeps its media id too (gallery-dl numbers a gallery's files per run).
+   Other rows there (duplicates older versions left) are deleted; with no row, the file
+   gets a new one. The old thumbnail of a rewritten or deleted row is deleted when no
+   other row uses it. Library events: `removed` for each deleted row, then `updated`
+   (rewritten) or `added`. Job → `completed`. Because a rewritten row keeps its date,
+   new content downloaded under a deleted file's name keeps that file's old date, and the
+   old job's link opens the new content.
 4. `EngineError` → `failed` with `error_code`; `JobCancelledError` → `canceled`; any other
    exception → `failed/unknown` (logged with traceback).
 
@@ -118,9 +147,10 @@ written on status/phase changes and at most every 2 s while downloading.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DOWNLOADY_HOST` | `127.0.0.1` | bind address (`0.0.0.0` only in Docker / LAN, with `DOWNLOADY_ALLOWED_HOSTS`) |
+| `DOWNLOADY_HOST` | `127.0.0.1` | bind address (blank = default). Anything other than a loopback IP or `localhost` (`0.0.0.0`, `::`, a LAN IP, a host name) is refused unless `DOWNLOADY_ALLOWED_HOSTS` is set or `--i-know-what-im-doing` is passed (the Docker image does, and compose publishes the port on `127.0.0.1`) |
 | `DOWNLOADY_PORT` | `9797` | port |
 | `DOWNLOADY_ALLOWED_HOSTS` | – | extra allowed `Host` names, comma separated |
-| `DOWNLOADY_TOKEN` | – | fixed pairing token (otherwise generated) |
+| `DOWNLOADY_TOKEN` | – | fixed pairing token (otherwise generated): 16–512 printable ASCII characters, no spaces |
+| `DOWNLOADY_IN_CONTAINER` | – | `1` (set by the Docker image): the 0.0.0.0 bind prints a note instead of the exposure warning |
 | `DOWNLOADY_CONFIG_DIR` / `DOWNLOADY_DATA_DIR` / `DOWNLOADY_DOWNLOAD_DIR` | platformdirs | storage locations |
 | `DOWNLOADY_NO_REVEAL` | – | `1` disables "show in folder" (headless/Docker) |
