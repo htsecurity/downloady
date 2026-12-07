@@ -1,0 +1,9 @@
+{
+  "name": "downloady-workspace",
+  "private": true,
+  "scripts": {
+    "check": "pnpm -r run check",
+    "build:web": "pnpm --filter downloady-web run build"
+  },
+  "packageManager": "pnpm@10.33.2"
+}
