@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import socket
+import time
+import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from downloady import cli
@@ -147,30 +152,216 @@ def test_get_does_not_resume_server_jobs(use_fake_router: FakeRouter) -> None:
 # --------------------------------------------------------------------------- serve
 
 
+OnStarted = Callable[[], None] | None
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every URL handed to the browser (the opener runs on a background thread)."""
+    urls: list[str] = []
+
+    def record(url: str) -> bool:
+        urls.append(url)
+        return True
+
+    monkeypatch.setattr(webbrowser, "open", record)
+    return urls
+
+
 @pytest.fixture
 def fake_server(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+    """``run_server`` that binds nothing but reports a successful start."""
     started: list[tuple[str, int]] = []
-    monkeypatch.setattr(cli, "run_server", lambda host, port: started.append((host, port)))
-    monkeypatch.setattr(cli, "_open_when_ready", lambda _url: None)
+
+    def run(host: str, port: int, on_started: OnStarted = None) -> None:
+        started.append((host, port))
+        if on_started is not None:
+            on_started()
+
+    monkeypatch.setattr(cli, "run_server", run)
+    monkeypatch.setattr(cli, "in_container", lambda: False)
     return started
 
 
-def test_serve_prints_url_and_runs_uvicorn(fake_server: list[tuple[str, int]]) -> None:
+def wait_for_browser(opened: list[str]) -> None:
+    deadline = time.monotonic() + 2
+    while not opened and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def test_serve_prints_url_and_runs_uvicorn(
+    fake_server: list[tuple[str, int]], downloady_dirs: Dirs
+) -> None:
     result = runner.invoke(cli.app, ["serve", "--no-open", "--port", "9811"])
 
+    token = (downloady_dirs.config / "token").read_text().strip()
     assert result.exit_code == 0
     assert "http://127.0.0.1:9811/" in result.output
+    assert f"http://127.0.0.1:9811/#token={token}\n" in result.output  # one unwrapped line
     assert fake_server == [("127.0.0.1", 9811)]
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "::"])
-def test_serve_refuses_all_interfaces_by_default(
+def test_a_link_longer_than_the_terminal_stays_on_one_line(
+    fake_server: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "T" * 120  # the link is far wider than Rich's 80-column default for logs
+    monkeypatch.setenv("DOWNLOADY_TOKEN", token)
+
+    result = runner.invoke(cli.app, ["serve", "--no-open", "--port", "9814"])
+
+    assert result.exit_code == 0
+    assert f"\nhttp://127.0.0.1:9814/#token={token}\n" in result.output
+
+
+def test_serve_opens_the_browser_at_the_pairing_link(
+    fake_server: list[tuple[str, int]], opened: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DOWNLOADY_TOKEN", "fixed-token-0123456789")
+
+    result = runner.invoke(cli.app, ["serve", "--port", "9813"])
+    wait_for_browser(opened)
+
+    assert result.exit_code == 0
+    assert opened == ["http://127.0.0.1:9813/#token=fixed-token-0123456789"]
+
+
+def test_serve_prints_and_opens_nothing_until_its_own_server_has_bound(
+    monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    def bind_fails(_host: str, _port: int, on_started: OnStarted = None) -> None:
+        raise SystemExit(3)  # what uvicorn does when the port is taken
+
+    monkeypatch.setattr(cli, "run_server", bind_fails)
+    monkeypatch.setattr(cli, "server_is_running", lambda _url: True)  # a squatter answers
+
+    result = runner.invoke(cli.app, ["serve", "--port", "9814"])
+
+    assert result.exit_code == 3
+    assert "#token=" not in result.output
+    assert "running at" not in result.output
+    assert opened == []
+
+
+def test_serve_on_a_port_another_process_holds_never_leaks_the_link(
+    monkeypatch: pytest.MonkeyPatch, fake_router: FakeRouter, opened: list[str]
+) -> None:
+    monkeypatch.setattr("downloady.api.app.default_router", lambda: fake_router)
+    monkeypatch.setattr(cli, "server_is_running", lambda _url: True)  # fake /api/health
+    with socket.socket() as squatter:
+        squatter.bind(("127.0.0.1", 0))
+        squatter.listen()
+        port = squatter.getsockname()[1]
+
+        result = runner.invoke(cli.app, ["serve", "--port", str(port)])
+
+    assert result.exit_code == 3
+    assert "#token=" not in result.output
+    assert opened == []
+
+
+def test_server_reports_started_only_after_the_socket_is_bound() -> None:
+    import asyncio
+
+    import uvicorn
+
+    from downloady.events import EventBus
+
+    async def asgi(scope: Any, receive: Any, send: Any) -> None:
+        return None
+
+    seen: list[bool] = []
+    config = uvicorn.Config(asgi, host="127.0.0.1", port=0, lifespan="off", log_level="error")
+
+    def on_started() -> None:
+        seen.append(server.started and bool(server.servers[0].sockets))
+        server.should_exit = True
+
+    server = cli._Server(config, EventBus(), on_started=on_started)
+    asyncio.run(server.serve())
+
+    assert seen == [True]
+
+
+@pytest.mark.parametrize(
+    ("token", "link"),
+    [
+        ("abc-_09", "http://127.0.0.1:1/#token=abc-_09"),
+        ("a+b/c=d&e#f g", "http://127.0.0.1:1/#token=a%2Bb%2Fc%3Dd%26e%23f%20g"),
+    ],
+)
+def test_pairing_link_puts_the_encoded_token_in_the_fragment(token: str, link: str) -> None:
+    assert cli.pairing_link("http://127.0.0.1:1/", token) == link
+
+
+@pytest.mark.parametrize("value", ["tiny-value", "a passphrase with spaces"])
+@pytest.mark.parametrize("command", [["serve", "--no-open"], ["token"]])
+def test_a_malformed_env_token_is_refused_with_a_clear_error(
+    fake_server: list[tuple[str, int]],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+    command: list[str],
+) -> None:
+    monkeypatch.setenv("DOWNLOADY_TOKEN", value)
+
+    result = runner.invoke(cli.app, command)
+
+    assert result.exit_code == 2
+    assert "DOWNLOADY_TOKEN" in result.output
+    assert value not in result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert fake_server == []
+
+
+EXPOSING_HOSTS = [
+    "0.0.0.0",
+    "::",
+    "[::]",
+    "0",
+    "0.0",
+    "0x0",
+    "000.000.000.000",
+    "::0",
+    "[::0]",
+    "0:0:0:0:0:0:0:0",
+    "",
+    "192.168.1.20",
+    "fe80::1",
+    "nas.local",
+    "localhost.evil.com",
+]
+
+
+@pytest.mark.parametrize("host", EXPOSING_HOSTS)
+def test_serve_refuses_any_non_loopback_bind_by_default(
+    fake_server: list[tuple[str, int]], host: str
+) -> None:
+    with pytest.raises(typer.Exit) as exc:
+        cli.check_bind(host, unsafe=False)
+
+    assert exc.value.exit_code == 2
+
+
+@pytest.mark.parametrize("host", ["0", "::0", "nas.local"])
+def test_serve_command_refuses_other_wildcard_spellings(
     fake_server: list[tuple[str, int]], host: str
 ) -> None:
     result = runner.invoke(cli.app, ["serve", "--no-open", "--host", host])
 
     assert result.exit_code == 2
+    assert "Refusing to bind" in result.output
     assert fake_server == []
+
+
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1", "127.0.0.2", "::1", "[::1]", "localhost", "LOCALHOST"]
+)
+def test_loopback_binds_need_no_flag_and_print_no_warning(
+    fake_server: list[tuple[str, int]], host: str
+) -> None:
+    result = runner.invoke(cli.app, ["serve", "--no-open", "--host", host])
+
+    assert result.exit_code == 0, result.output
+    assert "Warning" not in result.output and "Refusing" not in result.output
 
 
 def test_serve_all_interfaces_with_allowlist_or_flag(
@@ -185,31 +376,79 @@ def test_serve_all_interfaces_with_allowlist_or_flag(
     assert len(fake_server) == 2
 
 
-def test_no_args_reuses_running_server(
+def test_container_bind_prints_a_neutral_note_instead_of_the_warning(
     fake_server: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    opened: list[str] = []
+    monkeypatch.setattr(cli, "in_container", lambda: True)
+
+    result = runner.invoke(cli.app, ["serve", "--no-open", "--host", "0.0.0.0", cli.UNSAFE_FLAG])
+
+    assert result.exit_code == 0
+    assert "Warning" not in result.output
+    assert "where Docker publishes" in " ".join(result.output.split())
+
+
+def test_in_container_reads_the_image_marker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(cli, "DOCKERENV_FILE", tmp_path / "missing")
+    monkeypatch.delenv("DOWNLOADY_IN_CONTAINER", raising=False)
+    outside = cli.in_container()
+    monkeypatch.setenv("DOWNLOADY_IN_CONTAINER", "1")
+    marked = cli.in_container()
+    monkeypatch.delenv("DOWNLOADY_IN_CONTAINER")
+    (tmp_path / "dockerenv").touch()
+    monkeypatch.setattr(cli, "DOCKERENV_FILE", tmp_path / "dockerenv")
+    dockerenv = cli.in_container()
+
+    assert (outside, marked, dockerenv) == (False, True, True)
+
+
+def test_no_args_reuses_running_server_with_the_plain_url(
+    fake_server: list[tuple[str, int]],
+    monkeypatch: pytest.MonkeyPatch,
+    opened: list[str],
+    downloady_dirs: Dirs,
+) -> None:
     monkeypatch.setattr(cli, "server_is_running", lambda _url: True)
-    monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url))
 
     result = runner.invoke(cli.app, [])
 
     assert result.exit_code == 0
     assert "already running" in result.output
+    assert "downloady token" in result.output
+    assert "#token=" not in result.output
     assert opened == ["http://127.0.0.1:9797/"]
+    assert not (downloady_dirs.config / "token").exists()  # never read or created here
     assert fake_server == []
 
 
 def test_no_args_starts_server_when_none_runs(
-    fake_server: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+    fake_server: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, opened: list[str]
 ) -> None:
     monkeypatch.setattr(cli, "server_is_running", lambda _url: False)
     monkeypatch.setenv("DOWNLOADY_PORT", "9812")
 
     result = runner.invoke(cli.app, [])
+    wait_for_browser(opened)
 
     assert result.exit_code == 0
     assert fake_server == [("127.0.0.1", 9812)]
+    assert len(opened) == 1 and opened[0].startswith("http://127.0.0.1:9812/#token=")
+
+
+def test_no_args_treats_a_blank_host_variable_as_unset(
+    fake_server: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    monkeypatch.setattr(cli, "server_is_running", lambda _url: False)
+    monkeypatch.setenv("DOWNLOADY_HOST", "")
+    monkeypatch.setenv("DOWNLOADY_PORT", "9815")
+
+    result = runner.invoke(cli.app, [])
+    wait_for_browser(opened)
+
+    assert result.exit_code == 0
+    assert fake_server == [("127.0.0.1", 9815)]
 
 
 @pytest.mark.parametrize(
@@ -217,8 +456,15 @@ def test_no_args_starts_server_when_none_runs(
     [
         ("127.0.0.1", "http://127.0.0.1:1/"),
         ("0.0.0.0", "http://127.0.0.1:1/"),
+        ("0", "http://127.0.0.1:1/"),
+        ("::", "http://127.0.0.1:1/"),
+        ("::0", "http://127.0.0.1:1/"),
+        ("[::]", "http://127.0.0.1:1/"),
+        ("", "http://127.0.0.1:1/"),
         ("::1", "http://[::1]:1/"),
+        ("[::1]", "http://[::1]:1/"),
         ("localhost", "http://localhost:1/"),
+        ("192.168.1.20", "http://192.168.1.20:1/"),
     ],
 )
 def test_browser_url(host: str, url: str) -> None:
@@ -227,16 +473,6 @@ def test_browser_url(host: str, url: str) -> None:
 
 def test_server_is_running_false_when_nothing_listens() -> None:
     assert cli.server_is_running("http://127.0.0.1:9/") is False
-
-
-def test_open_when_ready_opens_browser(monkeypatch: pytest.MonkeyPatch) -> None:
-    opened: list[str] = []
-    monkeypatch.setattr(cli, "server_is_running", lambda _url: True)
-    monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url))
-
-    cli._open_when_ready("http://127.0.0.1:1/")
-
-    assert opened == ["http://127.0.0.1:1/"]
 
 
 def test_main_entry_point(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

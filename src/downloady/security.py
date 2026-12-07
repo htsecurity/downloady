@@ -5,8 +5,10 @@ requests to it. The defences are layered:
 
 * Host allowlist: blocks DNS rebinding (``evil.com`` resolving to 127.0.0.1).
 * Origin check: blocks cross-site form posts / fetches from web pages.
-* Pairing token on every ``/api`` route except health.
-* CORS only for browser-extension origins.
+* Pairing token on every ``/api`` route except health. The server never writes it into
+  a response: the UI gets it from the ``#token=`` link printed by ``downloady serve``.
+* CORS only for browser-extension origins, and only on ``/api`` paths; an extension
+  origin on any other path is refused.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 log = logging.getLogger(__name__)
@@ -36,7 +39,10 @@ EXTENSION_SCHEMES: frozenset[str] = frozenset(
 EXTENSION_ORIGIN_REGEX = (
     r"^(chrome-extension|moz-extension|safari-web-extension)://[A-Za-z0-9._-]+$"
 )
-QUERY_TOKEN_METHODS: frozenset[str] = frozenset({"GET", "HEAD"})
+QUERY_TOKEN_METHODS: frozenset[str] = frozenset({"GET"})  # these routes do not answer HEAD
+# ``?token=`` only where a header cannot be set: <video>/<img> src, download links, SSE.
+QUERY_TOKEN_PATH = re.compile(r"^/api/(?:events|library/[^/]+/(?:file|thumbnail))$")
+API_PREFIX = "/api"
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' blob:; "
@@ -49,20 +55,47 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
     (b"referrer-policy", b"no-referrer"),
     (b"x-frame-options", b"DENY"),
 )
+MIN_ENV_TOKEN_LENGTH = 16
+MAX_ENV_TOKEN_LENGTH = 512
+# Printable ASCII without spaces: what the UI and the extension accept, and header-safe.
+_ENV_TOKEN_RE = re.compile(r"[\x21-\x7e]+")
 _HOST_RE = re.compile(r"^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?$")
 
 # --------------------------------------------------------------------------- token
+
+
+class InvalidTokenError(ValueError):
+    """``DOWNLOADY_TOKEN`` has a format the clients cannot use. The message never
+    contains the value."""
 
 
 def generate_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def check_env_token(value: str) -> str:
+    """Refuse a ``DOWNLOADY_TOKEN`` the web UI and the extension would reject."""
+    if len(value) < MIN_ENV_TOKEN_LENGTH:
+        raise InvalidTokenError(
+            f"{ENV_TOKEN} is too short: use at least {MIN_ENV_TOKEN_LENGTH} characters."
+        )
+    if len(value) > MAX_ENV_TOKEN_LENGTH:
+        raise InvalidTokenError(
+            f"{ENV_TOKEN} is too long: use at most {MAX_ENV_TOKEN_LENGTH} characters."
+        )
+    if not _ENV_TOKEN_RE.fullmatch(value):
+        raise InvalidTokenError(
+            f"{ENV_TOKEN} may only contain printable ASCII characters without spaces."
+        )
+    return value
+
+
 def load_or_create_token(path: Path) -> str:
-    """``DOWNLOADY_TOKEN`` if set, else the token file (created 0600 on first run)."""
+    """``DOWNLOADY_TOKEN`` if set (validated), else the token file (created 0600 on first
+    run). Raises ``InvalidTokenError`` for a malformed ``DOWNLOADY_TOKEN``."""
     fixed = os.environ.get(ENV_TOKEN, "").strip()
     if fixed:
-        return fixed
+        return check_env_token(fixed)
     existing = _read_token(path)
     if existing:
         return existing
@@ -95,14 +128,28 @@ def tokens_equal(given: str | None, expected: str) -> bool:
     return hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8"))
 
 
-def extract_token(method: str, headers: Mapping[str, str], query: Mapping[str, str]) -> str | None:
-    """Header for every method; ``?token=`` only for GET/HEAD (media tags, EventSource)."""
+def extract_token(
+    method: str, path: str, headers: Mapping[str, str], query: Mapping[str, str]
+) -> str | None:
+    """Header for every route; ``?token=`` only for GET on media files, thumbnails and
+    ``/api/events`` (``QUERY_TOKEN_PATH``)."""
     header = headers.get(TOKEN_HEADER.lower()) or headers.get(TOKEN_HEADER)
     if header:
         return header
-    if method.upper() in QUERY_TOKEN_METHODS:
+    if method.upper() in QUERY_TOKEN_METHODS and QUERY_TOKEN_PATH.match(path):
         return query.get(TOKEN_QUERY)
     return None
+
+
+def is_api_path(path: str) -> bool:
+    return path == API_PREFIX or path.startswith(API_PREFIX + "/")
+
+
+def is_extension_origin(origin: str) -> bool:
+    try:
+        return urlsplit(origin.strip()).scheme.lower() in EXTENSION_SCHEMES
+    except ValueError:
+        return False
 
 
 # --------------------------------------------------------------------------- host / origin
@@ -182,8 +229,8 @@ class SecurityMiddleware:
             await self._deny(send, "host_not_allowed")
             return
         origin = _header(scope, b"origin")
-        if origin is not None and not origin_allowed(origin, host or "", self.allowed):
-            log.warning("Rejected request with Origin %r", origin)
+        if origin is not None and not self._origin_ok(origin, host or "", scope["path"]):
+            log.warning("Rejected request with Origin %r for %r", origin, scope["path"])
             await self._deny(send, "origin_not_allowed")
             return
 
@@ -197,6 +244,12 @@ class SecurityMiddleware:
 
         await self.app(scope, receive, send_with_headers)
 
+    def _origin_ok(self, origin: str, host: str, path: str) -> bool:
+        """Extensions only talk to the API: they have no business reading the UI pages."""
+        if is_extension_origin(origin) and not is_api_path(path):
+            return False
+        return origin_allowed(origin, host, self.allowed)
+
     @staticmethod
     async def _deny(send: Send, detail: str) -> None:
         body = json.dumps({"detail": detail}).encode()
@@ -207,3 +260,24 @@ class SecurityMiddleware:
         ]
         await send({"type": "http.response.start", "status": 403, "headers": headers})
         await send({"type": "http.response.body", "body": body})
+
+
+class ApiCORSMiddleware:
+    """Starlette's CORS handling (extension origins only), applied to ``/api`` paths only."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.cors = CORSMiddleware(
+            app,
+            allow_origin_regex=EXTENSION_ORIGIN_REGEX,
+            allow_methods=["GET", "POST", "PUT", "DELETE"],
+            allow_headers=[TOKEN_HEADER, "Content-Type"],
+            allow_credentials=False,
+            max_age=600,
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and is_api_path(scope["path"]):
+            await self.cors(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

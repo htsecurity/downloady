@@ -38,8 +38,8 @@ State = Annotated[AppState, Depends(get_state)]
 
 
 def require_token(request: Request, state: State) -> None:
-    """Header ``X-Downloady-Token`` (any method) or ``?token=`` (GET/HEAD only)."""
-    given = extract_token(request.method, request.headers, request.query_params)
+    """Header ``X-Downloady-Token``, or ``?token=`` for GET on media and SSE routes."""
+    given = extract_token(request.method, request.url.path, request.headers, request.query_params)
     if not tokens_equal(given, state.token):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_token")
 

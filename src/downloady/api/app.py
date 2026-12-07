@@ -9,7 +9,6 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from starlette.middleware.cors import CORSMiddleware
 
 from downloady import __version__
 from downloady.api import (
@@ -25,12 +24,7 @@ from downloady.db import Database
 from downloady.events import EventBus
 from downloady.jobs import JobConflictError, JobManager, JobNotFoundError, Router
 from downloady.paths import AppPaths, default_download_dir
-from downloady.security import (
-    EXTENSION_ORIGIN_REGEX,
-    TOKEN_HEADER,
-    SecurityMiddleware,
-    load_or_create_token,
-)
+from downloady.security import ApiCORSMiddleware, SecurityMiddleware, load_or_create_token
 from downloady.settings_store import SettingsStore
 
 log = logging.getLogger(__name__)
@@ -114,14 +108,7 @@ def create_app(
 
 def _install_middleware(app: FastAPI, extra_hosts: Iterable[str] | None) -> None:
     # Starlette runs the LAST added middleware first: security checks wrap CORS.
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origin_regex=EXTENSION_ORIGIN_REGEX,
-        allow_methods=["GET", "POST", "PUT", "DELETE"],
-        allow_headers=[TOKEN_HEADER, "Content-Type"],
-        allow_credentials=False,
-        max_age=600,
-    )
+    app.add_middleware(ApiCORSMiddleware)
     app.add_middleware(SecurityMiddleware, extra_hosts=extra_hosts)
 
 

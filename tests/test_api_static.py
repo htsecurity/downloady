@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from downloady.api.routes_static import inject_token, resolve_static, token_meta
+from downloady.api.routes_static import resolve_static
 from tests.conftest import Api
 
 INDEX = "<!doctype html><html><head><title>Downloady</title></head><body>app</body></html>"
@@ -20,19 +20,33 @@ def built(static_dir: Path) -> Path:
     return static_dir
 
 
-def test_index_gets_token_meta_and_no_store(api: Api, built: Path) -> None:
-    for path in ("/", "/queue", "/library", "/settings", "/deep/link?x=1"):
+def test_index_is_served_unchanged_with_no_store(api: Api, built: Path) -> None:
+    for path in ("/", "/queue", "/library", "/settings", "/deep/link?x=1", "/index.html"):
         response = api.client.get(path)
         assert response.status_code == 200, path
-        assert token_meta(api.token) + "\n</head>" in response.text
+        assert response.text == INDEX
         assert response.headers["cache-control"] == "no-store"
         assert "script-src 'self'" in response.headers["content-security-policy"]
 
 
-def test_index_html_requested_directly_is_also_injected(api: Api, built: Path) -> None:
-    response = api.client.get("/index.html")
+@pytest.mark.parametrize("host", ["localhost", "localhost:9797", "127.0.0.1:9797", "[::1]:9797"])
+def test_html_never_contains_the_token(api: Api, built: Path, host: str) -> None:
+    for path in ("/", "/index.html", "/settings"):
+        response = api.client.get(path, headers={"Host": host})
 
-    assert token_meta(api.token) in response.text
+        assert response.status_code == 200
+        assert api.token not in response.text
+        assert "downloady-token" not in response.text
+
+
+def test_extension_origin_cannot_fetch_the_ui(api: Api, built: Path) -> None:
+    origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+    for path in ("/", "/index.html", "/assets/app-1234.js"):
+        response = api.client.get(path, headers={"Origin": origin})
+
+        assert response.status_code == 403, path
+        assert response.json() == {"detail": "origin_not_allowed"}
+        assert "access-control-allow-origin" not in response.headers
 
 
 def test_assets_are_served_immutable(api: Api, built: Path) -> None:
@@ -51,7 +65,7 @@ def test_hidden_files_are_not_served(api: Api, built: Path) -> None:
     response = api.client.get("/.gitkeep")
 
     assert response.status_code == 200
-    assert "downloady-token" in response.text  # SPA fallback, not the dotfile
+    assert response.text == INDEX  # SPA fallback, not the dotfile
 
 
 def test_unknown_api_path_is_json_404(api: Api, built: Path) -> None:
@@ -67,7 +81,7 @@ def test_not_built_page_when_index_is_missing(api: Api) -> None:
 
     assert response.status_code == 200
     assert "pnpm build:web" in response.text
-    assert token_meta(api.token) in response.text
+    assert api.token not in response.text
     assert "<script" not in response.text
 
 
@@ -120,12 +134,3 @@ def test_resolve_static_accepts_real_files(built: Path) -> None:
     assert (
         resolve_static(built, "assets/app-1234.js") == (built / "assets" / "app-1234.js").resolve()
     )
-
-
-def test_inject_token_escapes_and_handles_missing_head() -> None:
-    page = inject_token("<html><HEAD></HEAD></html>", 'a"<b>')
-    bare = inject_token("<p>hi</p>", "tok")
-
-    assert 'content="a&quot;&lt;b&gt;"' in page
-    assert page.index("downloady-token") < page.index("</HEAD>")
-    assert bare.startswith(token_meta("tok"))

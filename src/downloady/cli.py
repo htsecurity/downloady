@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import os
+import socket
 import threading
-import time
 import webbrowser
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from pathlib import Path
 from types import FrameType
 from typing import Annotated
+from urllib.parse import quote
 
 import httpx
 import typer
@@ -36,16 +39,17 @@ from downloady.models import (
     ToolStatus,
 )
 from downloady.paths import AppPaths, default_download_dir
-from downloady.security import ENV_ALLOWED_HOSTS, load_or_create_token
+from downloady.security import ENV_ALLOWED_HOSTS, InvalidTokenError, load_or_create_token
 from downloady.settings_store import SettingsStore
 from downloady.system import get_system_info
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 9797
-ALL_INTERFACES = frozenset({"0.0.0.0", "::", "[::]"})  # noqa: S104 (names we refuse by default)
+LOCALHOST = "localhost"
 POLL_SECONDS = 0.2
-BROWSER_WAIT_SECONDS = 15.0
 UNSAFE_FLAG = "--i-know-what-im-doing"
+ENV_IN_CONTAINER = "DOWNLOADY_IN_CONTAINER"  # set by docker/Dockerfile
+DOCKERENV_FILE = Path("/.dockerenv")
 FFMPEG_HINTS = (
     "macOS: brew install ffmpeg",
     "Debian/Ubuntu: sudo apt install ffmpeg",
@@ -78,32 +82,93 @@ def make_router() -> Router:
 # --------------------------------------------------------------------------- serve
 
 
+IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+OnStarted = Callable[[], None]
+
+
+def _parse_address(host: str) -> IPAddress | None:
+    """``host`` as the resolver reads a numeric address (``"0"``, ``"0x0"``, ``"[::]"``,
+    ``"fe80::1%en0"``); ``None`` for a host name."""
+    name = host.strip()
+    if name.startswith("[") and name.endswith("]"):
+        name = name[1:-1]
+    try:
+        return ipaddress.ip_address(name.split("%", 1)[0])
+    except ValueError:
+        pass
+    try:  # legacy IPv4 spellings that inet_aton (and so the bind) accepts
+        return ipaddress.IPv4Address(socket.inet_aton(name))
+    except OSError:
+        return None
+
+
+def binds_all_interfaces(host: str) -> bool:
+    """Every spelling of the wildcard address, including the empty host."""
+    address = _parse_address(host)
+    return not host.strip() or (address is not None and address.is_unspecified)
+
+
+def exposes_api(host: str) -> bool:
+    """Anything but a loopback address or ``localhost`` can be reached from elsewhere."""
+    if host.strip().lower() == LOCALHOST:
+        return False
+    address = _parse_address(host)
+    return address is None or not address.is_loopback
+
+
+def in_container() -> bool:
+    return os.environ.get(ENV_IN_CONTAINER) == "1" or DOCKERENV_FILE.exists()
+
+
 def browser_url(host: str, port: int) -> str:
-    if host in ALL_INTERFACES:
+    if binds_all_interfaces(host):
         host = DEFAULT_HOST
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
     return f"http://{host}:{port}/"
 
 
+def pairing_link(url: str, token: str) -> str:
+    """``url`` plus ``#token=<token>``: the fragment is never sent to the server or in a
+    Referer, and the UI removes it from the address bar after storing the token."""
+    return f"{url}#token={quote(token, safe='')}"
+
+
+def _load_token() -> str:
+    """The pairing token, or a clean exit when ``DOWNLOADY_TOKEN`` is malformed."""
+    try:
+        return load_or_create_token(AppPaths.from_env().token_file)
+    except InvalidTokenError as exc:
+        err_console.print(f"[red]Invalid token:[/red] {escape(str(exc))}")
+        raise typer.Exit(2) from exc
+
+
 def check_bind(host: str, unsafe: bool) -> None:
     """Refuse to expose the API to the network unless explicitly configured."""
-    if host not in ALL_INTERFACES:
+    if not exposes_api(host):
         return
+    shown = escape(host) if host.strip() else "an empty host (all interfaces)"
     if not os.environ.get(ENV_ALLOWED_HOSTS, "").strip() and not unsafe:
         err_console.print(
-            f"[red]Refusing to bind {host}:[/red] this exposes the Downloady API to your "
+            f"[red]Refusing to bind {shown}:[/red] this exposes the Downloady API to your "
             f"local network. Set {ENV_ALLOWED_HOSTS} to the host names you will use, or pass "
             f"{UNSAFE_FLAG}."
         )
         raise typer.Exit(2)
+    if in_container():
+        err_console.print(
+            f"Listening on {shown} inside the container: the port is only reachable where "
+            "Docker publishes it (the bundled compose.yaml publishes 127.0.0.1 only)."
+        )
+        return
     err_console.print(
-        f"[yellow]Warning:[/yellow] binding {host} exposes the API to your local network. "
+        f"[yellow]Warning:[/yellow] binding {shown} exposes the API to your local network. "
         "Anyone who has the pairing token can download files to this machine."
     )
 
 
 def server_is_running(url: str) -> bool:
+    """Something on ``url`` answers like Downloady. Unauthenticated: never hand it the token."""
     try:
         response = httpx.get(f"{url}api/health", timeout=1.0)
         return response.status_code == 200 and response.json().get("app") == "downloady"
@@ -111,29 +176,35 @@ def server_is_running(url: str) -> bool:
         return False
 
 
-def _open_when_ready(url: str) -> None:
-    deadline = time.monotonic() + BROWSER_WAIT_SECONDS
-    while time.monotonic() < deadline:
-        if server_is_running(url):
-            webbrowser.open(url)
-            return
-        time.sleep(0.25)
+def _open_in_background(url: str) -> None:
+    """``webbrowser.open`` can block (osascript, xdg-open): keep it off the event loop."""
+    threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 
 
 class _Server(uvicorn.Server):
     """Ends open SSE streams as soon as Ctrl+C arrives, so shutdown is not held up by
-    browsers that keep ``/api/events`` open (uvicorn waits for connections first)."""
+    browsers that keep ``/api/events`` open (uvicorn waits for connections first).
+    ``on_started`` runs once this process has bound its socket: a bind failure exits
+    inside ``startup`` first, so it never runs for a port someone else holds."""
 
-    def __init__(self, config: uvicorn.Config, events: EventBus) -> None:
+    def __init__(
+        self, config: uvicorn.Config, events: EventBus, on_started: OnStarted | None = None
+    ) -> None:
         super().__init__(config)
         self._events = events
+        self._on_started = on_started
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets=sockets)
+        if self.started and self._on_started is not None:
+            self._on_started()
 
     def handle_exit(self, sig: int, frame: FrameType | None) -> None:
         self._events.close()
         super().handle_exit(sig, frame)
 
 
-def run_server(host: str, port: int) -> None:
+def run_server(host: str, port: int, on_started: OnStarted | None = None) -> None:
     from downloady.api.app import create_app
     from downloady.api.deps import AppState
 
@@ -148,20 +219,35 @@ def run_server(host: str, port: int) -> None:
         server_header=False,
         proxy_headers=False,
     )
-    _Server(config, state.events).run()
+    _Server(config, state.events, on_started).run()
+
+
+def _announce(url: str, link: str, *, open_browser: bool) -> OnStarted:
+    def started() -> None:
+        console.print(f"Downloady {__version__} running at [bold]{url}[/bold]  (Ctrl+C to stop)")
+        console.print("Open this link to connect the web interface (it contains your token):")
+        console.print(link, markup=False, soft_wrap=True)  # one line, even in narrow logs
+        if open_browser:
+            _open_in_background(link)
+
+    return started
 
 
 def _serve(host: str, port: int, *, open_browser: bool, reuse: bool, unsafe: bool) -> None:
     check_bind(host, unsafe)
     url = browser_url(host, port)
     if reuse and server_is_running(url):
+        # Unauthenticated check: whatever answers gets the plain URL, never the token.
         console.print(f"Downloady is already running at [bold]{url}[/bold]")
-        webbrowser.open(url)
+        console.print(
+            "If this browser is not connected yet, paste the code from `downloady token`.",
+            markup=False,
+        )
+        if open_browser:
+            webbrowser.open(url)
         return
-    console.print(f"Downloady {__version__} running at [bold]{url}[/bold]  (Ctrl+C to stop)")
-    if open_browser:
-        threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
-    run_server(host, port)
+    link = pairing_link(url, _load_token())
+    run_server(host, port, _announce(url, link, open_browser=open_browser))
 
 
 def _version(value: bool) -> None:
@@ -180,7 +266,7 @@ def root(
 ) -> None:
     """Without a command: start the app (or reuse the running one) and open the browser."""
     if ctx.invoked_subcommand is None:
-        host = os.environ.get("DOWNLOADY_HOST", DEFAULT_HOST)
+        host = os.environ.get("DOWNLOADY_HOST") or DEFAULT_HOST  # blank means unset, as in `serve`
         port = int(os.environ.get("DOWNLOADY_PORT", DEFAULT_PORT))
         _serve(host, port, open_browser=True, reuse=True, unsafe=False)
 
@@ -396,8 +482,7 @@ def doctor() -> None:
 @app.command()
 def token() -> None:
     """Print the pairing token for the browser extension."""
-    paths = AppPaths.from_env()
-    typer.echo(load_or_create_token(paths.token_file))
+    typer.echo(_load_token())
 
 
 def main() -> None:

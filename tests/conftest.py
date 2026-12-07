@@ -63,6 +63,12 @@ def downloady_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Dirs:
 
 
 @pytest.fixture(autouse=True)
+def _fresh_path_claims(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Engines called directly (no job manager) never release their name claims."""
+    monkeypatch.setattr("downloady.organizer._claims", {})
+
+
+@pytest.fixture(autouse=True)
 def _no_desktop_or_network(monkeypatch: pytest.MonkeyPatch) -> None:
     """No browser windows and no PyPI calls from the server/CLI code under test."""
     monkeypatch.setattr("webbrowser.open", lambda *_a, **_k: True)
@@ -88,7 +94,7 @@ class FakeEngine:
     ``/ok/...`` writes a small file; ``/fail/<error_code>/...`` raises EngineError;
     ``/crash/...`` raises RuntimeError; ``/block/...`` reports progress until canceled;
     ``/slow/...`` sleeps ``slow_seconds`` then succeeds; ``/empty/...`` returns [].
-    URLs in ``fail_first`` fail once with ``network``.
+    URLs in ``fail_first`` fail once with ``network`` (a ``/slow/`` one after its sleep).
     """
 
     name: str = FAKE_ENGINE
@@ -126,6 +132,8 @@ class FakeEngine:
             fail_now = ctx.url in self.fail_first
             self.fail_first.discard(ctx.url)
         if fail_now:
+            if action == "slow":  # hold the media for a while before failing
+                time.sleep(self.slow_seconds)
             raise EngineError(ErrorCode.NETWORK, "fake transient failure")
         if action == "fail":
             raise EngineError(ErrorCode(parts[1]), f"fake failure {parts[1]}")

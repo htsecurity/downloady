@@ -1,7 +1,11 @@
 # Run Downloady in Docker:
 #   mkdir -p downloads data      # create them yourself, or Docker creates them owned by root
 #   docker compose up -d --build
-# Then open http://127.0.0.1:9797 (the port is published on loopback only).
+# Then open the link with your token (http://127.0.0.1:9797/#token=...), printed in the logs:
+#   docker compose logs downloady
+# or open http://127.0.0.1:9797 and paste the token from:
+#   docker compose exec downloady downloady token
+# The port is published on loopback only, so only this computer can reach it.
 services:
   downloady:
     build:
@@ -19,8 +23,13 @@ services:
     volumes:
       - ./downloads:/downloads # your library (videos, music, ...)
       - ./data:/data # database, thumbnails, settings and the pairing token
-    # Optional settings. To reach Downloady from other devices on your LAN, publish the port
-    # on the LAN address instead of 127.0.0.1 and list the host names you will use:
+    # Optional settings.
+    # NAS / other devices on your LAN: publish the port on the LAN address instead of
+    # 127.0.0.1 (e.g. "192.168.1.20:9797:9797") and list every host name or IP you will type
+    # in the browser in DOWNLOADY_ALLOWED_HOSTS (other Host headers are refused). Each browser
+    # connects once with the token (open the logged link with your NAS address instead of
+    # 127.0.0.1, or paste the token); anyone on the LAN without the token gets nothing.
     # environment:
     #   DOWNLOADY_ALLOWED_HOSTS: "downloady.lan,192.168.1.20"
+    #   # 16 to 512 printable ASCII characters, no spaces (the server refuses anything else):
     #   DOWNLOADY_TOKEN: "replace-with-a-long-random-string"

@@ -1,9 +1,11 @@
-"""The built single-page UI (``src/downloady/static``), with the token meta tag injected."""
+"""The built single-page UI (``src/downloady/static``).
+
+The pages never carry the pairing token: anyone who can reach the port could read them.
+The UI gets the token from the ``#token=`` link that ``downloady serve`` prints/opens.
+"""
 
 from __future__ import annotations
 
-import html
-import re
 from pathlib import Path, PurePosixPath
 
 from fastapi import APIRouter, HTTPException, status
@@ -14,7 +16,6 @@ from downloady.api.deps import State
 router = APIRouter()
 
 IMMUTABLE = "public, max-age=31536000, immutable"
-_HEAD_CLOSE = re.compile(r"</head\s*>", re.IGNORECASE)
 _STATIC_TYPES = {
     ".webmanifest": "application/manifest+json",
     ".js": "text/javascript",
@@ -48,19 +49,6 @@ code{background:#eee;padding:.1rem .3rem;border-radius:4px}
 """
 
 
-def token_meta(token: str) -> str:
-    return f'<meta name="downloady-token" content="{html.escape(token, quote=True)}">'
-
-
-def inject_token(page: str, token: str) -> str:
-    """Insert the token meta tag right before ``</head>`` (or at the top)."""
-    meta = token_meta(token)
-    match = _HEAD_CLOSE.search(page)
-    if match is None:
-        return meta + "\n" + page
-    return f"{page[: match.start()]}{meta}\n{page[match.start() :]}"
-
-
 def resolve_static(root: Path, raw: str) -> Path | None:
     """A real file strictly inside ``root``; None for anything suspicious."""
     if not raw or "\x00" in raw or "\\" in raw or ":" in raw:
@@ -83,7 +71,7 @@ def _index_response(state: State) -> HTMLResponse:
         page = index.read_text(encoding="utf-8")
     except OSError:
         page = NOT_BUILT_PAGE
-    return HTMLResponse(inject_token(page, state.token), headers={"Cache-Control": "no-store"})
+    return HTMLResponse(page, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{full_path:path}", include_in_schema=False)
