@@ -148,3 +148,18 @@ def write_playlist_m3u(settings: Settings, title: str, files: Sequence[str]) -> 
         lines.append(rel.replace(os.sep, "/"))
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return str(target)
+
+
+def prune_empty_dirs(start: Path, root: Path) -> None:
+    """Remove ``start`` and its parents while they are empty, stopping at ``root``.
+
+    Only folders strictly inside ``root`` are touched, so the download folder itself and
+    anything outside it are never removed. A folder that is not empty ends the walk."""
+    root = root.resolve()
+    current = start.resolve()
+    while current != root and current.is_relative_to(root):
+        try:
+            current.rmdir()  # fails unless the folder is empty
+        except OSError:
+            return
+        current = current.parent

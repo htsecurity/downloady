@@ -230,3 +230,20 @@ def test_delete_trash_failure_keeps_record(
 def test_library_needs_token(api: Api, clip: LibraryItem) -> None:
     assert api.client.get(f"/api/library/{clip.id}/file").status_code == 401
     assert api.client.delete(f"/api/library/{clip.id}?token={api.token}").status_code == 401
+
+
+def test_trashing_the_last_file_prunes_empty_folders_inside_downloads(
+    api: Api, downloady_dirs: Dirs, no_trash: list[str]
+) -> None:
+    album = downloady_dirs.downloads / "Music" / "Artist" / "Album"
+    lone = add_item(api, album / "01 - Only.opus", kind=MediaKind.MUSIC)
+    keep = add_item(api, downloady_dirs.downloads / "Music" / "Other" / "Song.opus")
+
+    response = api.client.delete(f"/api/library/{lone.id}?delete_file=true", headers=api.auth)
+
+    assert response.status_code == 204
+    assert no_trash == [lone.file_path]
+    assert not (downloady_dirs.downloads / "Music" / "Artist").exists()
+    assert (downloady_dirs.downloads / "Music").is_dir()  # still holds "Other"
+    assert Path(keep.file_path).exists()
+    assert downloady_dirs.downloads.is_dir()

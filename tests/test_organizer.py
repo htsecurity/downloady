@@ -124,3 +124,23 @@ def test_templates_reject_unknown_fields_and_absolute_paths() -> None:
         PathTemplates(video="Videos/../{title}")
     with pytest.raises(ValueError):
         PathTemplates(video="Videos/{title!r}")
+
+
+def test_prune_empty_dirs_stops_at_root_and_at_non_empty_folders(tmp_path: Path) -> None:
+    from downloady.organizer import prune_empty_dirs
+
+    root = tmp_path / "downloads"
+    deep = root / "a" / "b" / "c"
+    deep.mkdir(parents=True)
+    (root / "a" / "keep.txt").write_text("x")
+    outside = tmp_path / "elsewhere" / "empty"
+    outside.mkdir(parents=True)
+
+    prune_empty_dirs(deep, root)
+    prune_empty_dirs(outside, root)  # outside the root: never touched
+
+    assert not (root / "a" / "b").exists()
+    assert (root / "a").is_dir()
+    assert outside.is_dir()
+    prune_empty_dirs(root, root)
+    assert root.is_dir()

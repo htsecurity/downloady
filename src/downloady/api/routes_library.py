@@ -16,6 +16,7 @@ from send2trash import send2trash
 from downloady.api.deps import State, TokenRequired
 from downloady.db import LibraryQuery, LibrarySort
 from downloady.models import LibraryFacets, LibraryItem, LibraryList, MediaKind
+from downloady.organizer import prune_empty_dirs
 from downloady.system import can_reveal
 
 log = logging.getLogger(__name__)
@@ -179,6 +180,8 @@ async def delete_item(item_id: str, state: State, delete_file: bool = False) -> 
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail="trash_failed"
             ) from exc
+        root = Path(state.settings.get().download_dir).expanduser()
+        await asyncio.to_thread(prune_empty_dirs, path.parent, root)
     if state.db.delete_item(item_id):
         state.events.publish("library", {"action": "removed", "item": item})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
