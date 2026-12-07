@@ -42,7 +42,8 @@ Reads metadata only (may take a few seconds). Engine failures →
 `422 {"detail": {"code": "<ErrorCode>", "message": "…"}}`.
 
 ### `POST /api/jobs`
-Body `CreateJobsRequest` `{"urls": ["https://…"], "preset": "auto", "options": {}}` →
+Body `CreateJobsRequest` `{"urls": ["https://…"], "preset": "auto", "options": {}}`
+(`preset` may be omitted or `null`: the user's `Settings.default_preset` is used) →
 `201 {"items": [Job, …], "total": n}`. One top-level job per URL, created immediately
 with `status: "queued", phase: "resolving"`. Resolution happens in the background; if
 the URL is a playlist/album/channel the job becomes a collection parent
@@ -51,7 +52,7 @@ the URL is a playlist/album/channel the job becomes a collection parent
 ### `GET /api/jobs`
 Query: `status=active|finished|all` (default `all`), `parent_id=<id>` (children of a
 collection; default: top-level jobs only), `limit` (1–500, default 100), `offset`.
-→ `200 JobList`, newest first.
+→ `200 JobList`: top-level jobs newest first; children of a collection in entry order.
 
 ### `GET /api/jobs/{id}` → `200 Job` | `404`
 ### `POST /api/jobs/{id}/cancel` → `200 Job` (cancels children too) | `404` | `409` if already finished

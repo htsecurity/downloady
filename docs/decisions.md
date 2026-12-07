@@ -16,3 +16,14 @@ One line per non-obvious decision, newest last.
 - 2026-12-07 — TypeScript pinned to ~6.0 because typescript-eslint 8.x does not support TS 7 yet.
 - 2026-12-07 — Extension is plain ES modules + JSDoc checked by `tsc --checkJs` (strict), so "Load unpacked" works straight from the repo with no build step. Chrome + Firefox from one manifest (`service_worker` + `scripts`).
 - 2026-12-07 — "App" = the local web UI installable as a PWA (manifest + icons) plus the CLI `downloady`, which starts the server and opens the browser. No Electron/Tauri: keeps installs small and cross-platform.
+- 2026-12-07 — yt-dlp params are applied before the second (download) pass by rebuilding the format selector/postprocessors, and the info dict is passed through `sanitize_info(remove_private_keys=True)` before `process_ie_result` (otherwise stale `requested_formats` leak into the download).
+- 2026-12-07 — `video_best` merges as `mp4/mkv` and remuxes single-file WebM/FLV to MKV (stream copy) so cover embedding never fails; `audio_best` maps WAV/AIFF sources to lossless FLAC for the same reason. `video_compat` mirrors yt-dlp's `-t mp4` plus a hard height cap.
+- 2026-12-07 — Unique names instead of overwriting: `Title (2).ext`. Partial `.part` files are kept on failure (resume) and removed on cancel.
+- 2026-12-07 — Archive.org-style inline collection entries keep the collection URL and are picked by media id at download time; dedupe is always `(platform, media_id, audio|video)`.
+- 2026-12-07 — Music matcher thresholds: songs 70, videos 78, version-word penalty 40, reject when duration differs by > 30 s or > 15 %. Spotify's anonymous embed access token is never used (no Web API).
+- 2026-12-07 — MP3 rule (one rule for every engine): explicit `audio_mp3` → MP3, explicit `audio_best` → original; `auto` (and video presets on music services) follow `Settings.music_format`.
+- 2026-12-07 — `CreateJobsRequest.preset` is optional; omitted means `Settings.default_preset`. Children of a collection are listed in entry order.
+- 2026-12-07 — New setting `cookies_file` (Netscape cookies.txt), preferred over browser cookies. macOS privacy protection (TCC) blocks reading browser cookie stores from many processes, so a file is the reliable path. Downloady never writes the file back (yt-dlp's non-atomic save could corrupt it with parallel jobs; gallery-dl gets `cookies-update=false`).
+- 2026-12-07 — gallery-dl runs as a subprocess with `--config-ignore` (the user's own gallery-dl config is not applied) so behaviour is predictable.
+- 2026-12-07 — Extension: no `alarms`/`notifications` permissions; feedback is a short badge flash. Pairing accepts a token only from the configured server origin after `/api/health` and an authenticated `/api/jobs` check.
+- 2026-12-07 — Docker: two-stage build (uv builds `/opt/venv`; runtime is python:3.13-slim + ffmpeg, non-root, UID/GID build args).

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Downloady</title>
+    <link rel="stylesheet" href="../shared.css" />
+    <link rel="stylesheet" href="popup.css" />
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <img src="../icons/icon-32.png" width="24" height="24" alt="" />
+      <h1>Downloady</h1>
+      <span class="pill" id="status" data-state="checking" role="status" aria-live="polite">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="status-text" data-i18n="popupStatusChecking"></span>
+      </span>
+      <button
+        class="btn btn-icon"
+        id="open-options"
+        type="button"
+        data-i18n-title="popupOptions"
+        data-i18n-aria-label="popupOptions"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+    </header>
+
+    <main>
+      <section class="card" id="page-section" aria-labelledby="page-title">
+        <h2 class="label" id="page-title" data-i18n="popupThisPage"></h2>
+        <div class="page-row">
+          <span class="chip" id="platform"></span>
+          <span class="page-url" id="page-url"></span>
+        </div>
+        <p class="muted hidden" id="no-url" data-i18n="popupNoUrl"></p>
+        <div class="presets" id="presets"></div>
+        <p class="result" id="send-result" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="card notice hidden" id="offline-panel">
+        <h2 data-i18n="popupOfflineTitle"></h2>
+        <p class="muted" id="offline-body" data-i18n="popupOfflineBody"></p>
+        <div class="row">
+          <button class="btn" id="retry" type="button" data-i18n="popupRetry"></button>
+          <button class="btn" id="offline-options" type="button" data-i18n="popupOptions"></button>
+        </div>
+      </section>
+
+      <section class="card notice hidden" id="unpaired-panel">
+        <h2 data-i18n="popupUnpairedTitle"></h2>
+        <p class="muted" data-i18n="popupUnpairedBody"></p>
+        <div class="row">
+          <button class="btn btn-primary" id="connect" type="button" data-i18n="popupConnect"></button>
+          <button class="btn" id="unpaired-options" type="button" data-i18n="popupOptions"></button>
+        </div>
+      </section>
+
+      <section class="jobs-section hidden" id="jobs-section" aria-labelledby="jobs-title">
+        <h2 class="label" id="jobs-title" data-i18n="popupRecent"></h2>
+        <p class="muted hidden" id="no-jobs" data-i18n="popupNoJobs"></p>
+        <ul class="jobs" id="jobs"></ul>
+      </section>
+    </main>
+
+    <footer class="bottom">
+      <button class="btn btn-wide" id="open-app" type="button">
+        <span data-i18n="popupOpenApp"></span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 3h6v6" />
+          <path d="M10 14 21 3" />
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+        </svg>
+      </button>
+      <span class="version muted" id="version"></span>
+    </footer>
+  </body>
+</html>

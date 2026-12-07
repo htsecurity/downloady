@@ -1,0 +1,278 @@
+{
+  "extName": {
+    "message": "Downloady",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "Envía vídeos y música de YouTube, Spotify y más de 1800 sitios a tu Downloady local para descargarlos en la mejor calidad.",
+    "description": "Store / manifest description (max 132 chars)"
+  },
+  "langCode": {
+    "message": "es",
+    "description": "Language code of this locale, used for <html lang>"
+  },
+  "commandDownloadCurrent": {
+    "message": "Descargar la pestaña actual (Automático)",
+    "description": "Keyboard shortcut description"
+  },
+  "menuParent": {
+    "message": "Descargar con Downloady",
+    "description": "Context menu parent item"
+  },
+  "presetAuto": {
+    "message": "Automático",
+    "description": "Preset: auto"
+  },
+  "presetVideoBest": {
+    "message": "Vídeo (máxima calidad)",
+    "description": "Preset: video_best"
+  },
+  "presetVideoCompat": {
+    "message": "Vídeo compatible (MP4)",
+    "description": "Preset: video_compat"
+  },
+  "presetAudioBest": {
+    "message": "Audio original",
+    "description": "Preset: audio_best"
+  },
+  "presetAudioMp3": {
+    "message": "MP3 320",
+    "description": "Preset: audio_mp3"
+  },
+  "badgeSent": {
+    "message": "enviado a la cola",
+    "description": "Badge tooltip after a successful send"
+  },
+  "badgePaired": {
+    "message": "extensión conectada",
+    "description": "Badge tooltip after pairing"
+  },
+  "badgeErrorNotPaired": {
+    "message": "la extensión no está conectada; abre su menú para conectarla",
+    "description": "Badge tooltip"
+  },
+  "badgeErrorOffline": {
+    "message": "no responde; ¿está en marcha?",
+    "description": "Badge tooltip"
+  },
+  "badgeErrorNoUrl": {
+    "message": "esta página no se puede descargar",
+    "description": "Badge tooltip"
+  },
+  "badgeErrorFailed": {
+    "message": "no se pudo añadir el enlace",
+    "description": "Badge tooltip"
+  },
+  "popupStatusChecking": {
+    "message": "Comprobando…",
+    "description": "Connection pill"
+  },
+  "popupStatusConnected": {
+    "message": "Conectado",
+    "description": "Connection pill"
+  },
+  "popupStatusOffline": {
+    "message": "Sin conexión",
+    "description": "Connection pill"
+  },
+  "popupStatusUnpaired": {
+    "message": "Sin vincular",
+    "description": "Connection pill"
+  },
+  "popupStatusNotDownloady": {
+    "message": "Servidor desconocido",
+    "description": "Connection pill"
+  },
+  "popupStatusError": {
+    "message": "Error",
+    "description": "Connection pill"
+  },
+  "popupThisPage": {
+    "message": "Esta página",
+    "description": "Section title"
+  },
+  "popupNoUrl": {
+    "message": "Esta pestaña no tiene un enlace que se pueda descargar.",
+    "description": "Shown for chrome:// pages etc."
+  },
+  "popupOfflineTitle": {
+    "message": "No hay conexión con Downloady",
+    "description": "Panel title"
+  },
+  "popupOfflineBody": {
+    "message": "Inicia Downloady en tu ordenador (comando downloady) y vuelve a intentarlo.",
+    "description": "Panel body"
+  },
+  "popupNotDownloadyBody": {
+    "message": "En esa dirección responde otro programa. Revisa la dirección del servidor en Opciones.",
+    "description": "Panel body"
+  },
+  "popupUnpairedTitle": {
+    "message": "Conecta la extensión",
+    "description": "Panel title"
+  },
+  "popupUnpairedBody": {
+    "message": "Pulsa Conectar: se abrirá Downloady y la extensión se vinculará sola. También puedes pegar el token en Opciones.",
+    "description": "Panel body"
+  },
+  "popupConnect": {
+    "message": "Conectar",
+    "description": "Button"
+  },
+  "popupRetry": {
+    "message": "Reintentar",
+    "description": "Button"
+  },
+  "popupOptions": {
+    "message": "Opciones",
+    "description": "Link / icon button"
+  },
+  "popupRecent": {
+    "message": "Recientes",
+    "description": "Section title"
+  },
+  "popupNoJobs": {
+    "message": "Todavía no hay descargas.",
+    "description": "Empty state"
+  },
+  "popupOpenApp": {
+    "message": "Abrir Downloady",
+    "description": "Button"
+  },
+  "popupQueued": {
+    "message": "Añadido a la cola",
+    "description": "Result after sending"
+  },
+  "popupSendFailed": {
+    "message": "No se pudo enviar: $1",
+    "description": "Result after a failed send; $1 = reason"
+  },
+  "statusQueued": {
+    "message": "En cola",
+    "description": "Job status"
+  },
+  "statusRunning": {
+    "message": "Descargando",
+    "description": "Job status"
+  },
+  "statusCompleted": {
+    "message": "Completado",
+    "description": "Job status"
+  },
+  "statusFailed": {
+    "message": "Error",
+    "description": "Job status"
+  },
+  "statusCanceled": {
+    "message": "Cancelado",
+    "description": "Job status"
+  },
+  "statusSkipped": {
+    "message": "Ya estaba",
+    "description": "Job status (dedupe)"
+  },
+  "apiErrorNetwork": {
+    "message": "Downloady no responde",
+    "description": "API error"
+  },
+  "apiErrorTimeout": {
+    "message": "tiempo de espera agotado",
+    "description": "API error"
+  },
+  "apiErrorUnauthorized": {
+    "message": "token no válido",
+    "description": "API error"
+  },
+  "apiErrorNotDownloady": {
+    "message": "el servidor no es Downloady",
+    "description": "API error"
+  },
+  "apiErrorHttp": {
+    "message": "el servidor rechazó la petición",
+    "description": "API error"
+  },
+  "apiErrorBadResponse": {
+    "message": "respuesta inesperada del servidor",
+    "description": "API error"
+  },
+  "optionsTitle": {
+    "message": "Opciones de Downloady",
+    "description": "Options page title"
+  },
+  "optionsIntro": {
+    "message": "La extensión envía enlaces a Downloady, que se ejecuta en tu ordenador.",
+    "description": "Options intro"
+  },
+  "optionsServerLabel": {
+    "message": "Dirección del servidor",
+    "description": "Label"
+  },
+  "optionsServerHelp": {
+    "message": "Normalmente http://127.0.0.1:9797. Solo se admiten direcciones locales (127.0.0.1 o localhost).",
+    "description": "Help text"
+  },
+  "optionsTokenLabel": {
+    "message": "Token de vinculación",
+    "description": "Label"
+  },
+  "optionsTokenHelp": {
+    "message": "Está en Downloady → Ajustes → Extensión. Si abres Downloady en el navegador, la extensión lo toma sola.",
+    "description": "Help text"
+  },
+  "optionsShow": {
+    "message": "Mostrar",
+    "description": "Show token"
+  },
+  "optionsHide": {
+    "message": "Ocultar",
+    "description": "Hide token"
+  },
+  "optionsSave": {
+    "message": "Guardar",
+    "description": "Button"
+  },
+  "optionsTest": {
+    "message": "Probar conexión",
+    "description": "Button"
+  },
+  "optionsSaved": {
+    "message": "Guardado.",
+    "description": "Result"
+  },
+  "optionsInvalidUrl": {
+    "message": "Dirección no válida. Usa http://127.0.0.1:PUERTO o http://localhost:PUERTO.",
+    "description": "Validation error"
+  },
+  "optionsTesting": {
+    "message": "Probando…",
+    "description": "Result while testing"
+  },
+  "optionsResultPaired": {
+    "message": "Conectado: Downloady $1 acepta el token.",
+    "description": "$1 = server version"
+  },
+  "optionsResultUnpaired": {
+    "message": "Downloady responde, pero el token falta o no es válido.",
+    "description": "Result"
+  },
+  "optionsResultOffline": {
+    "message": "No hay respuesta en esa dirección. ¿Está Downloady en marcha?",
+    "description": "Result"
+  },
+  "optionsResultNotDownloady": {
+    "message": "Algo responde en esa dirección, pero no es Downloady.",
+    "description": "Result"
+  },
+  "optionsResultError": {
+    "message": "Error inesperado: $1",
+    "description": "$1 = detail"
+  },
+  "optionsPrivacy": {
+    "message": "Privacidad: la extensión solo habla con tu Downloady local. No recoge datos ni los envía a terceros.",
+    "description": "Privacy note"
+  },
+  "optionsShortcut": {
+    "message": "Atajo de teclado: Alt+Mayús+D descarga la pestaña actual en modo Automático.",
+    "description": "Shortcut note"
+  }
+}

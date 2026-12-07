@@ -1,0 +1,74 @@
+{
+ "id": 800001,
+ "title": "Weather Patterns",
+ "upc": "0000000000001",
+ "link": "https://www.deezer.com/album/800001",
+ "cover": "https://api.deezer.com/album/800001/image",
+ "cover_small": "https://cdn-images.dzcdn.net/images/cover/0000aaaa/56x56-000000-80-0-0.jpg",
+ "cover_medium": "https://cdn-images.dzcdn.net/images/cover/0000aaaa/250x250-000000-80-0-0.jpg",
+ "cover_big": "https://cdn-images.dzcdn.net/images/cover/0000aaaa/500x500-000000-80-0-0.jpg",
+ "cover_xl": "https://cdn-images.dzcdn.net/images/cover/0000aaaa/1000x1000-000000-80-0-0.jpg",
+ "genre_id": 0,
+ "label": "Synthetic Records",
+ "nb_tracks": 3,
+ "duration": 600,
+ "release_date": "2020-05-01",
+ "record_type": "album",
+ "available": true,
+ "explicit_lyrics": false,
+ "contributors": [
+  {
+   "id": 700001,
+   "name": "Ivo Marlowe",
+   "tracklist": "https://api.deezer.com/artist/700001/top?limit=50",
+   "type": "artist"
+  }
+ ],
+ "artist": {
+  "id": 700001,
+  "name": "Ivo Marlowe",
+  "tracklist": "https://api.deezer.com/artist/700001/top?limit=50",
+  "type": "artist"
+ },
+ "type": "album",
+ "tracks": {
+  "data": [
+   {
+    "id": 900000001,
+    "title": "Opening Front",
+    "duration": 200,
+    "artist": {
+     "id": 700001,
+     "name": "Ivo Marlowe",
+     "tracklist": "https://api.deezer.com/artist/700001/top?limit=50",
+     "type": "artist"
+    },
+    "type": "track"
+   },
+   {
+    "id": 900000002,
+    "title": "Static Bloom",
+    "duration": 213,
+    "artist": {
+     "id": 700001,
+     "name": "Ivo Marlowe",
+     "tracklist": "https://api.deezer.com/artist/700001/top?limit=50",
+     "type": "artist"
+    },
+    "type": "track"
+   },
+   {
+    "id": 900000003,
+    "title": "Copper Skies (Radio Edit)",
+    "duration": 187,
+    "artist": {
+     "id": 700001,
+     "name": "Ivo Marlowe",
+     "tracklist": "https://api.deezer.com/artist/700001/top?limit=50",
+     "type": "artist"
+    },
+    "type": "track"
+   }
+  ]
+ }
+}

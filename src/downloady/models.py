@@ -195,6 +195,10 @@ class Settings(_Model):
     subtitle_langs: list[str] = Field(default_factory=lambda: ["es", "en"], max_length=10)
     sponsorblock: Literal["off", "mark", "remove"] = "off"
     cookies_from_browser: CookiesBrowser = "none"
+    cookies_file: str | None = Field(
+        default=None,
+        description="Absolute path of a Netscape cookies.txt; used instead of browser cookies",
+    )
     lyrics: bool = True
     playlist_m3u: bool = True
     skip_existing: bool = True
@@ -214,6 +218,20 @@ class Settings(_Model):
         for lang in value:
             if not _LANG_RE.match(lang):
                 raise ValueError(f"invalid language code: {lang!r}")
+        return value
+
+    @field_validator("cookies_file")
+    @classmethod
+    def _cookies_file(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip()
+        if len(value) > 1024:
+            raise ValueError("cookies_file path too long")
+        from pathlib import Path
+
+        if not Path(value).expanduser().is_absolute():
+            raise ValueError("cookies_file must be an absolute path")
         return value
 
     @field_validator("download_dir")
@@ -257,7 +275,7 @@ def _check_url(value: str) -> str:
 
 class CreateJobsRequest(_Model):
     urls: list[str] = Field(min_length=1, max_length=50)
-    preset: Preset = Preset.AUTO
+    preset: Preset | None = None  # None -> Settings.default_preset
     options: JobOptions = Field(default_factory=JobOptions)
 
     @field_validator("urls")

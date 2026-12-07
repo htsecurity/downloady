@@ -1,0 +1,18 @@
+{
+ "id": 600001,
+ "title": "Late Night Drive",
+ "description": "",
+ "duration": 600,
+ "public": true,
+ "nb_tracks": 3,
+ "picture_xl": "https://cdn-images.dzcdn.net/images/playlist/synthetic/1000x1000-000000-80-0-0.jpg",
+ "creator": {
+  "id": 500001,
+  "name": "synthetic_listener",
+  "type": "user"
+ },
+ "type": "playlist",
+ "tracks": {
+  "data": []
+ }
+}

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Downloady</title>
+    <link rel="stylesheet" href="../shared.css" />
+    <link rel="stylesheet" href="options.css" />
+    <script type="module" src="options.js"></script>
+  </head>
+  <body>
+    <main class="page">
+      <header class="head">
+        <img src="../icons/icon-48.png" width="40" height="40" alt="" />
+        <div>
+          <h1 data-i18n="optionsTitle"></h1>
+          <p class="muted" data-i18n="optionsIntro"></p>
+        </div>
+      </header>
+
+      <form class="card" id="form" novalidate>
+        <div class="field">
+          <label for="server-url" data-i18n="optionsServerLabel"></label>
+          <input
+            id="server-url"
+            name="serverUrl"
+            type="url"
+            inputmode="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="http://127.0.0.1:9797"
+            aria-describedby="server-help"
+            required
+          />
+          <p class="help" id="server-help" data-i18n="optionsServerHelp"></p>
+        </div>
+
+        <div class="field">
+          <label for="token" data-i18n="optionsTokenLabel"></label>
+          <div class="input-row">
+            <input
+              id="token"
+              name="token"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="token-help"
+            />
+            <button class="btn" id="toggle-token" type="button" aria-controls="token" aria-pressed="false" data-i18n="optionsShow"></button>
+          </div>
+          <p class="help" id="token-help" data-i18n="optionsTokenHelp"></p>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" id="save" type="submit" data-i18n="optionsSave"></button>
+          <button class="btn" id="test" type="button" data-i18n="optionsTest"></button>
+          <button class="btn" id="open-app" type="button" data-i18n="popupOpenApp"></button>
+        </div>
+        <p class="result" id="result" role="status" aria-live="polite"></p>
+      </form>
+
+      <p class="muted note" data-i18n="optionsShortcut"></p>
+      <p class="muted note" data-i18n="optionsPrivacy"></p>
+    </main>
+  </body>
+</html>

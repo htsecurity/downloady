@@ -1,0 +1,48 @@
+# Only pyproject.toml, uv.lock, README.md, LICENSE and src/ (including the built UI in
+# src/downloady/static) are needed to build the image.
+.git
+.github
+.venv
+**/__pycache__
+**/*.py[cod]
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.coverage
+htmlcov
+dist
+build
+*.egg-info
+
+# Node workspace: the UI is already built into src/downloady/static
+node_modules
+**/node_modules
+web
+extension
+package.json
+pnpm-lock.yaml
+pnpm-workspace.yaml
+
+# Not needed at runtime
+tests
+docs
+brand
+tools
+docker
+compose.yaml
+.dockerignore
+CHROMEWEBSTORE.md
+RUN.md
+.python-version
+
+# Local data, media and secrets
+downloads
+data
+.env
+.env.*
+*.cookies.txt
+cookies.txt
+.playwright-mcp
+.DS_Store
+.idea
+.vscode

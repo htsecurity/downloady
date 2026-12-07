@@ -1,0 +1,26 @@
+# Run Downloady in Docker:
+#   mkdir -p downloads data      # create them yourself, or Docker creates them owned by root
+#   docker compose up -d --build
+# Then open http://127.0.0.1:9797 (the port is published on loopback only).
+services:
+  downloady:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      # Match your host user so files in ./downloads belong to you (Linux):
+      # args:
+      #   UID: "1000"
+      #   GID: "1000"
+    image: downloady:local
+    container_name: downloady
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9797:9797"
+    volumes:
+      - ./downloads:/downloads # your library (videos, music, ...)
+      - ./data:/data # database, thumbnails, settings and the pairing token
+    # Optional settings. To reach Downloady from other devices on your LAN, publish the port
+    # on the LAN address instead of 127.0.0.1 and list the host names you will use:
+    # environment:
+    #   DOWNLOADY_ALLOWED_HOSTS: "downloady.lan,192.168.1.20"
+    #   DOWNLOADY_TOKEN: "replace-with-a-long-random-string"

@@ -5,7 +5,10 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
+
+import yt_dlp
 
 from downloady.engines.base import DownloadContext, EngineError, JobCancelledError, ProgressUpdate
 from downloady.models import ErrorCode, JobPhase, Settings
@@ -111,9 +114,28 @@ def base_params(settings: Settings) -> dict[str, Any]:
         "continuedl": True,
         "color": {"stdout": "no_color", "stderr": "no_color"},
     }
-    if settings.cookies_from_browser != "none":
-        params["cookiesfrombrowser"] = (settings.cookies_from_browser, None, None, None)
+    params.update(cookie_params(settings))
     return params
+
+
+def cookie_params(settings: Settings) -> dict[str, Any]:
+    """yt-dlp cookie options: a cookies.txt file wins over browser cookies."""
+    if settings.cookies_file:
+        return {"cookiefile": str(Path(settings.cookies_file).expanduser())}
+    if settings.cookies_from_browser != "none":
+        return {"cookiesfrombrowser": (settings.cookies_from_browser, None, None, None)}
+    return {}
+
+
+class ReadOnlyCookiesYoutubeDL(yt_dlp.YoutubeDL):  # type: ignore[misc]
+    """YoutubeDL that never writes the user's cookies.txt back.
+
+    yt-dlp rewrites ``cookiefile`` on exit (non-atomically); with several downloads in
+    parallel that could corrupt the user's file, so Downloady treats it as read-only.
+    """
+
+    def save_cookies(self) -> None:
+        return None
 
 
 def _as_int(value: object) -> int | None:

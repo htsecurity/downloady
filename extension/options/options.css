@@ -1,0 +1,90 @@
+body {
+  font-size: 16px;
+}
+
+.page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 48px 24px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.head h1 {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.head p {
+  margin: 4px 0 0;
+}
+
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+}
+
+.field {
+  margin-bottom: 24px;
+}
+
+.field label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.input-row {
+  display: flex;
+  gap: 8px;
+}
+
+input {
+  flex: 1;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  color: var(--color-fg);
+  font: inherit;
+  font-size: 14px;
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.input-row .btn {
+  min-height: 44px;
+  min-width: 88px;
+}
+
+.help {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--color-fg-muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions .btn {
+  min-height: 44px;
+}
+
+.note {
+  margin: 16px 0 0;
+  font-size: 14px;
+}

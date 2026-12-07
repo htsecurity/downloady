@@ -35,6 +35,7 @@ playwright-report/
 *.part
 *.ytdl
 /downloads/
+/data/
 
 # OS / editors
 .DS_Store

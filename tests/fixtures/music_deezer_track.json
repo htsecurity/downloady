@@ -1,0 +1,59 @@
+{
+ "id": 900000001,
+ "readable": true,
+ "title": "Copper Skies (Radio Edit)",
+ "title_short": "Copper Skies",
+ "title_version": "(Radio Edit)",
+ "isrc": "ZZAA12000001",
+ "link": "https://www.deezer.com/track/900000001",
+ "duration": 187,
+ "track_position": 3,
+ "disk_number": 1,
+ "rank": 1000,
+ "release_date": "2020-05-01",
+ "explicit_lyrics": false,
+ "explicit_content_lyrics": 0,
+ "explicit_content_cover": 2,
+ "bpm": 0,
+ "gain": -9.1,
+ "available_countries": [
+  "ES",
+  "US"
+ ],
+ "contributors": [
+  {
+   "id": 700001,
+   "name": "Ivo Marlowe",
+   "tracklist": "https://api.deezer.com/artist/700001/top?limit=50",
+   "type": "artist",
+   "role": "Main"
+  },
+  {
+   "id": 700002,
+   "name": "Sable Kite",
+   "tracklist": "https://api.deezer.com/artist/700002/top?limit=50",
+   "type": "artist",
+   "role": "Featured"
+  }
+ ],
+ "md5_image": "0000aaaa",
+ "artist": {
+  "id": 700001,
+  "name": "Ivo Marlowe",
+  "tracklist": "https://api.deezer.com/artist/700001/top?limit=50",
+  "type": "artist"
+ },
+ "album": {
+  "id": 800001,
+  "title": "Weather Patterns",
+  "cover": "https://api.deezer.com/album/800001/image",
+  "cover_small": "https://cdn-images.dzcdn.net/images/cover/0000aaaa/56x56-000000-80-0-0.jpg",
+  "cover_medium": "https://cdn-images.dzcdn.net/images/cover/0000aaaa/250x250-000000-80-0-0.jpg",
+  "cover_big": "https://cdn-images.dzcdn.net/images/cover/0000aaaa/500x500-000000-80-0-0.jpg",
+  "cover_xl": "https://cdn-images.dzcdn.net/images/cover/0000aaaa/1000x1000-000000-80-0-0.jpg",
+  "md5_image": "0000aaaa",
+  "tracklist": "https://api.deezer.com/album/800001/tracks",
+  "type": "album"
+ },
+ "type": "track"
+}
