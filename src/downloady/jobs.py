@@ -51,7 +51,7 @@ from downloady.models import (
 )
 from downloady.organizer import write_playlist_m3u
 from downloady.settings_store import SettingsStore
-from downloady.sources import detect_platform, is_music_service
+from downloady.sources import detect_platform
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +61,7 @@ STOP_TIMEOUT = 10.0  # seconds stop() waits for running engines to notice the ca
 _VIDEO_PRESETS = frozenset({Preset.VIDEO_BEST, Preset.VIDEO_COMPAT})
 _DONE_STATUSES = frozenset({JobStatus.COMPLETED, JobStatus.SKIPPED})
 _RETRYABLE = frozenset({JobStatus.FAILED, JobStatus.CANCELED})
+_PLAYABLE_KINDS = frozenset({MediaKind.MUSIC, MediaKind.AUDIO, MediaKind.VIDEO})
 _RESET_FIELDS: dict[str, object] = {
     "status": JobStatus.QUEUED,
     "phase": JobPhase.RESOLVING,
@@ -543,15 +544,16 @@ class JobManager:
             )
 
     async def _write_m3u(self, parent: Job, children: Sequence[Job]) -> None:
+        """Write ``Playlists/<title>.m3u8`` for any collection of playable media (music,
+        audio or video), in entry order. Images and plain files are left out."""
         settings = self._settings_store.get()
-        is_music = parent.kind == MediaKind.MUSIC or is_music_service(parent.platform)
-        if not settings.playlist_m3u or not is_music:
+        if not settings.playlist_m3u:
             return
         files: list[str] = []
         for child in children:
             for item_id in child.library_item_ids:
                 item = self._db.get_item(item_id)
-                if item is not None:
+                if item is not None and item.kind in _PLAYABLE_KINDS:
                     files.append(item.file_path)
         title = parent.title or "Playlist"
         try:

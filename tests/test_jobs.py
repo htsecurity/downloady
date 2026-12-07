@@ -252,7 +252,7 @@ def test_music_collection_mixed_results_writes_m3u_in_entry_order(
     ]
 
 
-def test_video_collection_does_not_write_m3u(downloady_dirs: Any) -> None:
+def test_video_collection_writes_m3u_too(downloady_dirs: Any) -> None:
     router = FakeRouter(collections={PLAYLIST: [OK, OK2]})
 
     async def scenario() -> None:
@@ -262,7 +262,11 @@ def test_video_collection_does_not_write_m3u(downloady_dirs: Any) -> None:
             assert done.status == JobStatus.COMPLETED
 
     run(scenario())
-    assert not (downloady_dirs.downloads / "Playlists").exists()
+    playlists = list((downloady_dirs.downloads / "Playlists").glob("*.m3u8"))
+    assert len(playlists) == 1
+    lines = playlists[0].read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "#EXTM3U"
+    assert len(lines) == 3  # header + two videos, in entry order
 
 
 def test_collection_where_every_child_fails_is_failed_with_common_code() -> None:

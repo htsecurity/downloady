@@ -49,6 +49,7 @@ _URL_TYPES = frozenset({"url", "url_transparent"})
 # Bandcamp albums on an artist page...): expanded one level.
 _NESTED_IE = re.compile(r"(tab|playlist|channel|album|set|sets|user|artist)$", re.IGNORECASE)
 _CHANNEL_URL = re.compile(r"/(@[^/?#]+|channel/|c/|user/)", re.IGNORECASE)
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _AUDIO_EXTS = frozenset(MEDIA_EXTENSIONS.audio)
 _MEDIA_EXTS = frozenset((*MEDIA_EXTENSIONS.video, *MEDIA_EXTENSIONS.audio))
 _IMAGE_TYPES: Mapping[str, str] = {
@@ -644,9 +645,11 @@ def library_item(
 
 
 def _uploader(info: Mapping[str, Any]) -> str | None:
+    """Uploader/channel/creator, skipping e-mail addresses (archive.org exposes the
+    uploader's e-mail, which must not become a folder name)."""
     for key in ("uploader", "channel", "creator"):
         value = _str(info.get(key))
-        if value:
+        if value and not _EMAIL.fullmatch(value):
             return value
     return None
 

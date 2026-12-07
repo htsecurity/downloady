@@ -95,8 +95,9 @@ Flow for one top-level job:
 2. Collection → parent becomes `running/waiting_children`, `is_collection=True`, `engine`,
    `title`, `truncated`, `children_total` set; one child job per `InspectResult.entries`
    item (`entry` set, same preset/options/engine). Parent finishes when all children
-   finish: `completed` if at least one child completed/skipped, else `failed`. For music
-   collections with `settings.playlist_m3u`, the parent writes an `.m3u8` in entry order.
+   finish: `completed` if at least one child completed/skipped, else `failed`. With
+   `settings.playlist_m3u`, the parent writes `Playlists/<title>.m3u8` in entry order for its
+   music, audio and video items (images and plain files are left out).
 3. Single item → dedupe check `(platform, media_id, audio|video)` against the library when
    `skip_existing` (→ `skipped`, linking the existing item), else `engine.download(ctx)` in a
    thread; returned `NewLibraryItem`s are inserted, job → `completed`.

@@ -27,3 +27,5 @@ One line per non-obvious decision, newest last.
 - 2026-12-07 — gallery-dl runs as a subprocess with `--config-ignore` (the user's own gallery-dl config is not applied) so behaviour is predictable.
 - 2026-12-07 — Extension: no `alarms`/`notifications` permissions; feedback is a short badge flash. Pairing accepts a token only from the configured server origin after `/api/health` and an authenticated `/api/jobs` check.
 - 2026-12-07 — Docker: two-stage build (uv builds `/opt/venv`; runtime is python:3.13-slim + ffmpeg, non-root, UID/GID build args).
+- 2026-12-07 — `.m3u8` files are written for video and audio collections too, not only music: a YouTube playlist lands in `Videos/<platform>/<channel>/`, so the playlist file is what keeps its order (the README already promised this).
+- 2026-12-07 — The uploader field skips e-mail addresses (archive.org exposes the uploader's e-mail) and falls back to channel/creator, so no e-mail ends up as a folder name.

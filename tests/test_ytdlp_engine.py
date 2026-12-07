@@ -1197,3 +1197,13 @@ def test_network_youtube_inspect_is_bot_check_or_success(tmp_path: Path) -> None
         assert error.code is ErrorCode.BOT_CHECK, error.message
     else:
         assert result.title and result.kind is MediaKind.VIDEO
+
+
+def test_uploader_skips_email_addresses_and_uses_creator() -> None:
+    from downloady.engines.ytdlp import _uploader
+
+    archive_like = {"uploader": "someone@example.com", "creator": "Paramount Pictures"}
+
+    assert _uploader(archive_like) == "Paramount Pictures"
+    assert _uploader({"uploader": "a@b.org"}) is None
+    assert _uploader({"uploader": "Blender", "channel": "Blender Studio"}) == "Blender"
