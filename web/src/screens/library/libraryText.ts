@@ -1,4 +1,4 @@
-import { libraryThumbnailUrl } from "../../api/token.ts";
+import { libraryFileUrl, libraryThumbnailUrl } from "../../api/token.ts";
 import type { LibrarySort } from "../../api/endpoints.ts";
 import type { LibraryItem } from "../../api/schemas.ts";
 
@@ -11,8 +11,11 @@ export function itemSubtitle(item: LibraryItem): string {
   return item.uploader ?? item.artist ?? "";
 }
 
+/** Thumbnail URL; a picture without a separate thumbnail is shown as itself. */
 export function itemThumbnail(item: LibraryItem): string | null {
-  return item.thumbnail_path ? libraryThumbnailUrl(item.id) : null;
+  if (item.thumbnail_path) return libraryThumbnailUrl(item.id);
+  if (item.kind === "image" && !item.missing) return libraryFileUrl(item.id);
+  return null;
 }
 
 export const isSquare = (item: LibraryItem): boolean => item.kind === "music";

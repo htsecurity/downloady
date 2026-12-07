@@ -29,9 +29,9 @@ function Row({ label, children }: { label: MessageKey; children: ReactNode }) {
 
 function ExternalUrl({ href }: { href: string }) {
   return (
-    <a href={href} target="_blank" rel="noreferrer noopener" className="inline-flex items-start gap-1 text-accent hover:underline">
+    <a href={href} target="_blank" rel="noreferrer noopener" className="inline-flex min-h-11 items-center gap-1 text-accent hover:underline">
       <span className="[overflow-wrap:anywhere]">{href}</span>
-      <ExternalLink aria-hidden className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.75} />
+      <ExternalLink aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />
     </a>
   );
 }
