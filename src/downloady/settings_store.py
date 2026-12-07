@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -12,6 +13,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from downloady.models import Settings
+from downloady.paths import config_dir, data_dir
 
 log = logging.getLogger(__name__)
 
@@ -34,11 +36,33 @@ def check_cookies_file(raw: str | None) -> None:
         raise SettingsError("the cookies file is not in Netscape cookies.txt format")
 
 
+def _protected_roots() -> list[Path]:
+    """Folders downloads must never go into: the app's own data and the Python install."""
+    roots = [config_dir(), data_dir(), Path(sys.prefix), Path(sys.base_prefix)]
+    if sys.platform == "darwin":
+        roots.append(Path.home() / "Library")
+    return [root.expanduser().resolve() for root in roots]
+
+
+def refuse_sensitive_dir(folder: Path) -> None:
+    """Defence in depth: whoever holds the API token must not be able to aim downloads at
+    hidden folders (``.ssh``, ``.config``…), the app's own folders or the Python install."""
+    resolved = folder.resolve()
+    if any(part.startswith(".") for part in resolved.parts[1:]):
+        raise SettingsError("download_dir is not allowed: hidden folders are refused")
+    for root in _protected_roots():
+        if resolved == root or resolved.is_relative_to(root):
+            raise SettingsError(
+                "download_dir is not allowed: it is inside Downloady's or Python's own folders"
+            )
+
+
 def ensure_writable_dir(raw: str) -> Path:
     """Create ``raw`` if needed and prove it is writable. Raises :class:`SettingsError`."""
     folder = Path(raw).expanduser()
     if not folder.is_absolute():
         raise SettingsError("download_dir must be an absolute path")
+    refuse_sensitive_dir(folder)
     try:
         folder.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=folder, prefix=".downloady-write-test-"):

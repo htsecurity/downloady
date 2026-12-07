@@ -178,6 +178,8 @@ class PathTemplates(_Model):
         parts = re.split(r"[\\/]", value)
         if any(part in {"..", "."} for part in parts):
             raise ValueError("template must not contain '.' or '..' segments")
+        if any(part.startswith(".") for part in parts):
+            raise ValueError("template must not create hidden folders or files")
         if len(value) > 300:
             raise ValueError("template too long")
         _check_template_fields(value)

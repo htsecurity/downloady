@@ -108,3 +108,36 @@ def test_unusable_saved_dir_still_loads(downloady_dirs: Dirs, tmp_path: Path) ->
     (downloady_dirs.config / "settings.json").write_text(json.dumps({"download_dir": str(blocker)}))
 
     assert make_store(downloady_dirs).get().download_dir == str(blocker)
+
+
+@pytest.mark.parametrize(
+    "where",
+    ["config", "data", "python", "hidden"],
+)
+def test_download_dir_refuses_app_python_and_hidden_folders(
+    downloady_dirs: Dirs, tmp_path: Path, where: str
+) -> None:
+    """Defence in depth: whoever holds the token must not be able to point downloads at
+    the app's own folders, the Python environment or hidden folders (.ssh, .config…)."""
+    import sys
+
+    targets = {
+        "config": downloady_dirs.config / "inbox",
+        "data": downloady_dirs.data / "inbox",
+        "python": Path(sys.prefix) / "lib" / "downloady-test",
+        "hidden": tmp_path / ".ssh",
+    }
+
+    with pytest.raises(SettingsError, match="not allowed"):
+        ensure_writable_dir(str(targets[where]))
+    assert not targets[where].exists() or where in {"config", "data"}
+
+
+def test_templates_refuse_hidden_folders() -> None:
+    from downloady.models import PathTemplates
+
+    with pytest.raises(ValueError, match="hidden"):
+        PathTemplates(file=".ssh")
+    with pytest.raises(ValueError, match="hidden"):
+        PathTemplates(video="Videos/.config/{title}")
+    assert PathTemplates(file="Files/{platform}").file == "Files/{platform}"
