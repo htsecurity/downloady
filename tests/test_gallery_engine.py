@@ -122,6 +122,15 @@ def test_supports_uses_gallery_dl_extractors() -> None:
     assert engine.supports("https://example.com/article") is False
 
 
+def test_plain_file_links_are_left_to_the_direct_engine() -> None:
+    """gallery-dl's catch-all "directlink" extractor matches any URL ending in a file
+    extension (PDF, ZIP…); the direct engine classifies and stores those correctly."""
+    engine = GalleryEngine()
+
+    assert engine.supports("https://files.example/docs/report.pdf") is False
+    assert engine.supports("https://files.example/pics/photo.jpg") is False
+
+
 def test_supports_can_be_injected() -> None:
     assert GalleryEngine(finder=lambda url: url.endswith("x")).supports("https://a/x") is True
 

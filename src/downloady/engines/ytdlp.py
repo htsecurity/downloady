@@ -99,6 +99,8 @@ class YtDlpEngine:
                 platform, platform_name = _platform(url, info)
                 if _is_collection(info):
                     return _collection_result(ydl, info, url, platform, platform_name)
+                if not _is_media_info(info):
+                    raise EngineError(ErrorCode.UNSUPPORTED_URL, "Not a video or audio file")
                 return _single_result(info, url, platform, platform_name)
         except Exception as exc:
             raise map_error(exc) from exc
@@ -642,6 +644,25 @@ def library_item(
         acodec=acodec,
         thumbnail_path=thumbnail_path,
     )
+
+
+def _is_media_info(info: Mapping[str, Any]) -> bool:
+    """True when at least one format is video or audio. yt-dlp's generic extractor (and
+    Wikimedia Commons) return PDFs, pictures or archives as single "videos"; those belong
+    to the gallery/direct engines. An unknown extension counts as media, except on a
+    direct link (yt-dlp calls any unrecognised file there "unknown_video")."""
+    direct = bool(info.get("direct"))
+    formats = info.get("formats")
+    candidates = formats if isinstance(formats, list) and formats else [info]
+    for fmt in candidates:
+        if not isinstance(fmt, Mapping):
+            continue
+        ext = str(fmt.get("ext") or "").lower()
+        if ext in _MEDIA_EXTS or ((not ext or ext.startswith("unknown")) and not direct):
+            return True
+        if fmt.get("vcodec") not in (None, "none") or fmt.get("acodec") not in (None, "none"):
+            return True
+    return False
 
 
 def _uploader(info: Mapping[str, Any]) -> str | None:

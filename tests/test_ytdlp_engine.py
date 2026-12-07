@@ -1207,3 +1207,34 @@ def test_uploader_skips_email_addresses_and_uses_creator() -> None:
     assert _uploader(archive_like) == "Paramount Pictures"
     assert _uploader({"uploader": "a@b.org"}) is None
     assert _uploader({"uploader": "Blender", "channel": "Blender Studio"}) == "Blender"
+
+
+@pytest.mark.parametrize("ext", ["pdf", "jpg", "png", "zip", "unknown_video"])
+def test_inspect_rejects_files_that_are_not_video_or_audio(tmp_path: Path, ext: str) -> None:
+    """yt-dlp's generic/Commons extractors return PDFs and pictures as "videos"; those must
+    go to the gallery/direct engines instead of the video pipeline (which would remux them)."""
+    url = f"https://files.example/thing.{ext}"
+    info = {
+        "id": "thing",
+        "title": "thing",
+        "extractor_key": "Generic",
+        "webpage_url": url,
+        "url": url,
+        "ext": ext,
+        "direct": True,
+    }
+    world = World({url: info})
+    # (also covered: yt-dlp reports a direct PDF as ext "unknown_video")
+
+    with pytest.raises(EngineError) as caught:
+        world.engine().inspect(url, _settings(tmp_path))
+
+    assert caught.value.code is ErrorCode.UNSUPPORTED_URL
+
+
+def test_inspect_keeps_unknown_formats_when_one_is_media(tmp_path: Path) -> None:
+    info = video_info()
+    info["formats"] = [*info["formats"], {"format_id": "sb0", "ext": "mhtml"}]
+    world = World({YT: info})
+
+    assert world.engine().inspect(YT, _settings(tmp_path)).kind is MediaKind.VIDEO

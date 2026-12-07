@@ -29,3 +29,4 @@ One line per non-obvious decision, newest last.
 - 2026-12-07 — Docker: two-stage build (uv builds `/opt/venv`; runtime is python:3.13-slim + ffmpeg, non-root, UID/GID build args).
 - 2026-12-07 — `.m3u8` files are written for video and audio collections too, not only music: a YouTube playlist lands in `Videos/<platform>/<channel>/`, so the playlist file is what keeps its order (the README already promised this).
 - 2026-12-07 — The uploader field skips e-mail addresses (archive.org exposes the uploader's e-mail) and falls back to channel/creator, so no e-mail ends up as a folder name.
+- 2026-12-07 — yt-dlp results with no video/audio format (a PDF, a picture on Wikimedia Commons, an unknown direct link) are rejected at inspect so the router falls back; gallery-dl's catch-all `directlink` extractor is skipped so plain file links reach the direct engine, which sorts them into Videos/Music/Images/Files by content type.

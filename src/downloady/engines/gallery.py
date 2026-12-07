@@ -89,10 +89,13 @@ def _gallery_dl_supports(url: str) -> bool:
     from gallery_dl import extractor  # heavy import: only when routing needs it
 
     try:
-        return extractor.find(url) is not None
+        found = extractor.find(url)
     except Exception as exc:  # a broken extractor pattern must not break routing
         log.info("gallery-dl could not check %s: %s", url, exc)
         return False
+    # "directlink" matches any URL ending in a file extension: plain files go to the
+    # direct engine, which sorts them into Videos/Music/Images/Files by content type.
+    return found is not None and getattr(found, "category", "") != "directlink"
 
 
 class GalleryEngine:
