@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { request } from "./client.ts";
 import { applyLibraryEvent, applySettings, queryKeys, removeJob, upsertJob } from "./cache.ts";
 import { connectionStore } from "./connection.ts";
 import {
@@ -7,12 +8,21 @@ import {
   LibraryEventSchema,
   SettingsSchema,
 } from "./schemas.ts";
-import { withToken } from "./token.ts";
+import { eventsUrl } from "./token.ts";
 
 const BACKOFF_START_MS = 1_000;
 const BACKOFF_MAX_MS = 15_000;
 /** Grace period before the "connection lost" banner shows (avoids flicker on reloads). */
 const LOST_GRACE_MS = 2_500;
+
+/**
+ * EventSource never sees the HTTP status, so a refused token looks like a dropped connection.
+ * This authenticated request goes through request(), which forgets the token on a 401 and
+ * sends the user to the connect screen. Any other outcome changes nothing.
+ */
+function probeToken(): Promise<void> {
+  return request("GET", "/api/jobs", { query: { limit: 1 } });
+}
 
 function parseData(event: Event): unknown {
   if (!(event instanceof MessageEvent) || typeof event.data !== "string") return null;
@@ -46,7 +56,7 @@ function attachHandlers(source: EventSource, client: QueryClient): void {
  * Opens /api/events and keeps the react-query cache in sync. Reconnects with
  * exponential backoff and refetches lists after every reconnect. Returns a stop function.
  */
-export function startLiveEvents(client: QueryClient): () => void {
+export function startLiveEvents(client: QueryClient, probe: () => Promise<void> = probeToken): () => void {
   let source: EventSource | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lostTimer: ReturnType<typeof setTimeout> | undefined;
@@ -54,11 +64,22 @@ export function startLiveEvents(client: QueryClient): () => void {
   let delay = BACKOFF_START_MS;
   let hadConnection = false;
   let stopped = false;
+  let probing = false;
+
+  const checkToken = (): void => {
+    if (probing) return;
+    probing = true;
+    void probe()
+      .catch(() => undefined) // Only the 401 side effect in request() matters here.
+      .finally(() => {
+        probing = false;
+      });
+  };
 
   const connect = (): void => {
     clearTimeout(retryTimer);
     source?.close();
-    source = new EventSource(withToken("/api/events"));
+    source = new EventSource(eventsUrl());
     attachHandlers(source, client);
     source.onopen = () => {
       clearTimeout(lostTimer);
@@ -78,6 +99,7 @@ export function startLiveEvents(client: QueryClient): () => void {
       source?.close();
       source = null;
       if (stopped) return;
+      checkToken();
       if (!lostPending) {
         lostPending = true;
         lostTimer = setTimeout(() => connectionStore.set("lost"), LOST_GRACE_MS);
@@ -93,6 +115,7 @@ export function startLiveEvents(client: QueryClient): () => void {
     lostPending = false;
     connectionStore.set("connecting");
     void client.invalidateQueries({ queryKey: queryKeys.health });
+    checkToken();
     connect();
   });
   connect();

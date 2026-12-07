@@ -18,6 +18,22 @@ export const es = {
   "connection.lostHint": "Comprueba que el servidor sigue en marcha (comando «downloady»).",
   "connection.retry": "Reintentar",
 
+  "connect.title": "Conecta este navegador",
+  "connect.intro":
+    "Por seguridad, Downloady solo responde a quien tiene su código de emparejamiento. Abre el enlace que muestra el servidor al arrancar o pega aquí el código.",
+  "connect.label": "Código de emparejamiento",
+  "connect.placeholder": "Pega el código",
+  "connect.hint":
+    "Obtén el código con «downloady token» o abre el enlace que imprime «downloady serve». En Docker: «docker compose logs downloady».",
+  "connect.submit": "Conectar",
+  "connect.empty": "Pega el código para continuar.",
+  "connect.invalid": "Ese código no es válido. Cópialo de nuevo con «downloady token».",
+  "connect.unreachable": "No se puede contactar con Downloady. Comprueba que el servidor sigue en marcha.",
+  "connect.rejected": "El código guardado ya no es válido. Vuelve a conectar este navegador.",
+  "connect.checking": "Conectando con Downloady…",
+  "connect.linkRefused": "El código del enlace no es válido. Abre el último enlace que muestra el servidor o pega el código.",
+  "connect.linkRefusedKept": "El código del enlace no es válido. Sigues conectado con el código que ya tenías guardado.",
+
   "common.cancel": "Cancelar",
   "common.close": "Cerrar",
   "common.retry": "Reintentar",
@@ -305,7 +321,7 @@ export const es = {
   "settings.music.m3u": "Listas .m3u8",
   "settings.music.m3uHint": "Crea una lista de reproducción por cada álbum o playlist descargada.",
   "settings.music.skip": "Omitir lo que ya tienes",
-  "settings.music.skipHint": "No vuelve a descargar canciones o vídeos que ya están en la biblioteca.",
+  "settings.music.skipHint": "No vuelve a descargar canciones, vídeos, archivos ni imágenes que ya estén en la biblioteca.",
 
   "settings.extras.title": "Extras",
   "settings.extras.subtitles": "Subtítulos",

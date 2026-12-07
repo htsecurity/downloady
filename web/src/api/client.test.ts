@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ApiError, errorFromBody, request } from "./client.ts";
-import { resetTokenCache } from "./token.ts";
+import { resetTokenCache, setToken } from "./token.ts";
 
 describe("errorFromBody", () => {
   test("plain string detail becomes the code", () => {
@@ -30,14 +30,14 @@ describe("request", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
-    document.head.innerHTML = '<meta name="downloady-token" content=""><meta name="downloady-token" content="secret-token">';
     resetTokenCache();
+    setToken("secret-token");
     vi.stubGlobal("fetch", fetchMock);
   });
 
   afterEach(() => {
     fetchMock.mockReset();
-    document.head.innerHTML = "";
+    window.localStorage.clear();
     resetTokenCache();
   });
 

@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { resetTokenCache } from "../../api/token.ts";
+import { resetTokenCache, setToken } from "../../api/token.ts";
 import { sampleJob, sampleSettings } from "../../test/fixtures/samples.ts";
 import { renderWithProviders } from "../../test/render.tsx";
 import { DownloadScreen } from "./DownloadScreen.tsx";
@@ -11,8 +11,8 @@ describe("DownloadScreen", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
-    document.head.innerHTML = '<meta name="downloady-token" content="tok">';
     resetTokenCache();
+    setToken("tok");
     fetchMock.mockImplementation((input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (url.startsWith("/api/settings")) return Promise.resolve(json({ ...sampleSettings, default_preset: "audio_best" }));
@@ -25,7 +25,7 @@ describe("DownloadScreen", () => {
 
   afterEach(() => {
     fetchMock.mockReset();
-    document.head.innerHTML = "";
+    window.localStorage.clear();
     resetTokenCache();
   });
 

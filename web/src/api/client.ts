@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { getToken } from "./token.ts";
+import { forgetToken, getToken, publishPairingMeta } from "./token.ts";
 
 export interface FieldIssue {
   loc: string[];
@@ -78,9 +78,11 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-async function send(method: Method, url: string, body: unknown, signal?: AbortSignal) {
+/** The only /api route that answers without a token (its success proves nothing). */
+const PUBLIC_PATHS = new Set(["/api/health"]);
+
+async function send(method: Method, url: string, token: string | null, body: unknown, signal?: AbortSignal) {
   const headers: Record<string, string> = { Accept: "application/json" };
-  const token = getToken();
   if (token) headers["X-Downloady-Token"] = token;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   try {
@@ -112,8 +114,11 @@ export async function request(
   path: string,
   options: RequestOptions<z.ZodType | undefined> = {},
 ): Promise<unknown> {
-  const response = await send(method, buildUrl(path, options.query), options.body, options.signal);
+  const token = getToken();
+  const response = await send(method, buildUrl(path, options.query), token, options.body, options.signal);
+  if (response.status === 401) forgetToken(token);
   if (!response.ok) throw errorFromBody(response.status, await readJson(response));
+  if (token && token === getToken() && !PUBLIC_PATHS.has(path)) publishPairingMeta(token);
   if (!options.schema || response.status === 204) return undefined;
   const parsed = options.schema.safeParse(await readJson(response));
   if (!parsed.success) {

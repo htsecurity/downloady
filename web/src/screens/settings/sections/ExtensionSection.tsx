@@ -1,6 +1,6 @@
 import { Check, Copy, Eye, EyeOff, Puzzle } from "lucide-react";
 import { useState } from "react";
-import { getToken } from "../../../api/token.ts";
+import { useToken } from "../../../api/useToken.ts";
 import { useToast } from "../../../components/toast/useToast.ts";
 import { IconButton } from "../../../components/ui/IconButton.tsx";
 import type { MessageKey } from "../../../i18n/es.ts";
@@ -27,7 +27,7 @@ function Steps({ title, steps }: { title: string; steps: string }) {
 export function ExtensionSection() {
   const { t } = useI18n();
   const toast = useToast();
-  const token = getToken();
+  const token = useToken();
   const [visible, setVisible] = useState(false);
   const [copied, setCopied] = useState(false);
 

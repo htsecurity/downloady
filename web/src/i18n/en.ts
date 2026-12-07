@@ -19,6 +19,22 @@ export const en: Messages = {
   "connection.lostHint": "Check that the server is still running (the “downloady” command).",
   "connection.retry": "Retry",
 
+  "connect.title": "Connect this browser",
+  "connect.intro":
+    "For your security, Downloady only answers to whoever has its pairing code. Open the link the server prints when it starts, or paste the code here.",
+  "connect.label": "Pairing code",
+  "connect.placeholder": "Paste the code",
+  "connect.hint":
+    "Get the code with “downloady token”, or open the link printed by “downloady serve”. With Docker: “docker compose logs downloady”.",
+  "connect.submit": "Connect",
+  "connect.empty": "Paste the code to continue.",
+  "connect.invalid": "That code isn't valid. Copy it again with “downloady token”.",
+  "connect.unreachable": "Can't reach Downloady. Check that the server is still running.",
+  "connect.rejected": "The saved code is no longer valid. Connect this browser again.",
+  "connect.checking": "Connecting to Downloady…",
+  "connect.linkRefused": "The code in that link isn't valid. Open the latest link the server prints, or paste the code.",
+  "connect.linkRefusedKept": "The code in that link isn't valid. You're still connected with the code you already had saved.",
+
   "common.cancel": "Cancel",
   "common.close": "Close",
   "common.retry": "Retry",
@@ -303,7 +319,7 @@ export const en: Messages = {
   "settings.music.m3u": ".m3u8 playlists",
   "settings.music.m3uHint": "Create a playlist file for every album or playlist you download.",
   "settings.music.skip": "Skip what you already have",
-  "settings.music.skipHint": "Don't download songs or videos that are already in the library.",
+  "settings.music.skipHint": "Don't download songs, videos, files or pictures that are already in the library.",
 
   "settings.extras.title": "Extras",
   "settings.extras.subtitles": "Subtitles",

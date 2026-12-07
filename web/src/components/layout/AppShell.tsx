@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useI18n } from "../../i18n/useI18n.ts";
 import { ConnectionBanner } from "./ConnectionBanner.tsx";
+import { LinkNoticeBanner } from "./LinkNoticeBanner.tsx";
 import { BottomTabs, Sidebar, TopBar } from "./Navigation.tsx";
 import { useAppStatus } from "./useAppStatus.ts";
 
@@ -19,6 +20,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <TopBar status={status} />
       <div className="lg:pl-60">
         <ConnectionBanner visible={status.connection === "lost"} />
+        <LinkNoticeBanner />
         <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1200px] px-4 pt-6 pb-28 outline-none sm:px-6 lg:px-10 lg:pt-10 lg:pb-16">
           {children}
         </main>
