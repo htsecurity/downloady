@@ -86,3 +86,22 @@ def test_omitted_preset_uses_the_default_preset(fake_router: FakeRouter) -> None
             return [jobs[0].preset, explicit[0].preset]
 
     assert asyncio.run(scenario()) == [Preset.VIDEO_COMPAT, Preset.AUDIO_MP3]
+
+
+def test_music_http_caps_huge_bodies_while_streaming() -> None:
+    import httpx
+    import respx
+
+    from downloady.engines.base import EngineError
+    from downloady.music import http as music_http
+
+    big = b"x" * (music_http.MAX_PAGE_BYTES + 1)
+    with respx.mock:
+        respx.get("https://cap.example/page").mock(return_value=httpx.Response(200, content=big))
+        respx.get("https://cap.example/ok").mock(
+            return_value=httpx.Response(200, json={"ok": True})
+        )
+        with httpx.Client() as client:
+            with pytest.raises(EngineError, match="too large"):
+                music_http.get_text(client, "https://cap.example/page")
+            assert music_http.get_json(client, "https://cap.example/ok") == {"ok": True}

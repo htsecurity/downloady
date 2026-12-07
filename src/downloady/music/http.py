@@ -72,18 +72,40 @@ def _status_error(status: int, url: str) -> EngineError:
 def get_response(
     client: httpx.Client, url: str, params: Mapping[str, str | int] | None = None
 ) -> httpx.Response:
-    """GET ``url``; transport failures -> NETWORK, HTTP errors -> mapped codes."""
+    """GET ``url``; transport failures -> NETWORK, HTTP errors -> mapped codes.
+
+    The body is streamed and capped at ``MAX_PAGE_BYTES`` while it arrives, so a huge or
+    endless response never gets buffered in memory."""
+    too_large = EngineError(ErrorCode.UNKNOWN, f"Response too large from {url}")
     try:
-        response = client.get(url, params=dict(params) if params else None)
+        request = client.build_request("GET", url, params=dict(params) if params else None)
+        response = client.send(request, stream=True)
+        try:
+            if response.status_code >= 400:
+                raise _status_error(response.status_code, url)
+            declared = response.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > MAX_PAGE_BYTES:
+                raise too_large
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_PAGE_BYTES:
+                    raise too_large
+        finally:
+            response.close()
     except httpx.TimeoutException as exc:
         raise EngineError(ErrorCode.NETWORK, f"Timed out reading {url}") from exc
     except httpx.HTTPError as exc:
         raise EngineError(ErrorCode.NETWORK, f"Network error reading {url}: {exc}") from exc
-    if response.status_code >= 400:
-        raise _status_error(response.status_code, url)
-    if len(response.content) > MAX_PAGE_BYTES:
-        raise EngineError(ErrorCode.UNKNOWN, f"Response too large from {url}")
-    return response
+    # ``body`` is already decoded: drop the encoding headers so it is not decoded twice.
+    headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower() not in {"content-encoding", "content-length", "transfer-encoding"}
+    }
+    return httpx.Response(
+        response.status_code, headers=headers, content=bytes(body), request=response.request
+    )
 
 
 def get_text(client: httpx.Client, url: str) -> str:
