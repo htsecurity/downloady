@@ -150,6 +150,7 @@ def test_reveal_uses_argv_without_shell(
     api: Api, clip: LibraryItem, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[list[str]] = []
+    monkeypatch.setattr(routes_library, "can_reveal", lambda: True)  # CI Linux has no desktop
     monkeypatch.setattr(routes_library.subprocess, "Popen", lambda argv, **_kw: calls.append(argv))
 
     response = api.client.post(f"/api/library/{clip.id}/reveal", headers=api.auth)

@@ -555,8 +555,11 @@ def test_get_prints_bracketed_names_literally(
         return item.model_copy(update={"file_path": str(target), "title": "Clip [abc123]"})
 
     monkeypatch.setattr(use_fake_router.engine, "_write", bracketed)
+    monkeypatch.setattr(cli.console, "_width", 40)  # narrower than the path: it must not wrap
 
     result = runner.invoke(cli.app, ["get", "https://example.com/ok/1"])
 
     assert result.exit_code == 0
     assert "Clip [abc123].mp4" in result.output
+    saved = next(line for line in result.output.splitlines() if line.startswith("saved "))
+    assert saved.endswith("Clip [abc123].mp4")  # the whole path on one line, ready to copy

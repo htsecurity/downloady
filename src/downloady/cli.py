@@ -354,10 +354,11 @@ def _summarize(db: Database, jobs: Sequence[Job]) -> int:
         for item_id in job.library_item_ids if label else []:
             item = db.get_item(item_id)
             if item is not None:
-                console.print(f"{label} {escape(item.file_path)}")
+                # One line even in narrow or non-terminal output, so the path can be copied.
+                console.print(f"{label} {escape(item.file_path)}", soft_wrap=True)
     for job in failed:
         reason = escape(str(job.error or job.error_code))
-        err_console.print(f"[red]failed[/red] {escape(job.url)}: {reason}")
+        err_console.print(f"[red]failed[/red] {escape(job.url)}: {reason}", soft_wrap=True)
     return len(failed)
 
 
