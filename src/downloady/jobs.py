@@ -1,11 +1,14 @@
 """Job manager: queue, workers, collections, cancel/retry, progress (docs/architecture.md).
 
 Threading model: everything here runs on the event loop except ``Engine.inspect`` /
-``Engine.download`` (run with ``asyncio.to_thread``) and the progress callback the
-engines call from their thread. The current state of every running job lives in
-``self._live`` behind ``self._live_lock``; every state change (loop or thread) takes that
-lock, writes the DB and publishes the event while holding it, so writes cannot be
-reordered and a late progress report can never overwrite a final status.
+``Engine.download`` and the indexing of the files they produced (run with
+``asyncio.to_thread``; each file is looked up and written in one DB transaction, so two
+jobs indexing the same file cannot both add a row) and the progress callback the engines
+call from their thread.
+The current state of every running job lives in ``self._live`` behind
+``self._live_lock``; every state change (loop or thread) takes that lock, writes the DB
+and publishes the event while holding it, so writes cannot be reordered and a late
+progress report can never overwrite a final status.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import asyncio
 import contextlib
 import functools
 import logging
+import re
 import threading
 import time
 import uuid
@@ -23,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from downloady.db import AUDIO_FAMILY, VIDEO_FAMILY, Database
+from downloady.db import AUDIO_FAMILY, FILE_FAMILY, IMAGE_FAMILY, VIDEO_FAMILY, Database
 from downloady.engines.base import (
     DownloadContext,
     Engine,
@@ -49,7 +53,7 @@ from downloady.models import (
     Settings,
     utcnow,
 )
-from downloady.organizer import write_playlist_m3u
+from downloady.organizer import release_claims, write_playlist_m3u
 from downloady.settings_store import SettingsStore
 from downloady.sources import detect_platform
 
@@ -58,6 +62,11 @@ log = logging.getLogger(__name__)
 PROGRESS_INTERVAL = 0.25  # seconds between progress events per job (~4/s)
 DB_INTERVAL = 2.0  # seconds between progress DB writes per job
 STOP_TIMEOUT = 10.0  # seconds stop() waits for running engines to notice the cancel
+TWIN_POLL = 0.2  # seconds between cancel checks while waiting for a twin job
+# gallery-dl skips files already on disk, so a gallery always runs again: that is how a
+# partial gallery gets finished and a profile picks up new posts.
+_GALLERY_ENGINE = "gallery"
+_GALLERY_FILE_SUFFIX = re.compile(r":\d+$")  # "<gallery id>:<n>", one row per file
 _VIDEO_PRESETS = frozenset({Preset.VIDEO_BEST, Preset.VIDEO_COMPAT})
 _DONE_STATUSES = frozenset({JobStatus.COMPLETED, JobStatus.SKIPPED})
 _RETRYABLE = frozenset({JobStatus.FAILED, JobStatus.CANCELED})
@@ -84,6 +93,9 @@ class Router(Protocol):
     def get(self, name: str) -> Engine: ...
 
 
+MediaKey = tuple[str, str, frozenset[MediaKind]]  # (platform, media_id, dedupe family)
+
+
 class JobNotFoundError(Exception):
     pass
 
@@ -105,6 +117,10 @@ class _Live:
 
 def dedupe_family(job: Job) -> frozenset[MediaKind] | None:
     """Which library kinds count as "already downloaded" for this job (None = no dedupe)."""
+    if job.kind == MediaKind.IMAGE:  # gallery/direct: presets do not apply
+        return IMAGE_FAMILY
+    if job.kind == MediaKind.FILE:
+        return FILE_FAMILY
     if job.kind == MediaKind.MUSIC or job.preset in AUDIO_PRESETS:
         return AUDIO_FAMILY
     if job.preset in _VIDEO_PRESETS:
@@ -114,6 +130,43 @@ def dedupe_family(job: Job) -> frozenset[MediaKind] | None:
     if job.kind == MediaKind.VIDEO:
         return VIDEO_FAMILY
     return None
+
+
+def media_key(job: Job, media_id: str | None) -> MediaKey | None:
+    """What makes two jobs "the same download" (None = cannot tell)."""
+    family = dedupe_family(job)
+    if not media_id or family is None:
+        return None
+    return (job.platform, media_id, family)
+
+
+def _gallery_base(media_id: str | None) -> str | None:
+    return _GALLERY_FILE_SUFFIX.sub("", media_id) if media_id else None
+
+
+def _same_media(known: LibraryItem, new: NewLibraryItem, *, gallery: bool) -> bool:
+    """Whether a row describes the media just downloaded, so it keeps its media id: any
+    file of the same gallery counts, and for a gallery job any file the same URL gave
+    (a profile's gallery id is its first post's, which changes when a post is added)."""
+    if known.platform != new.platform:
+        return False
+    if gallery and known.source_url == new.source_url:
+        return True
+    return _gallery_base(known.media_id) == _gallery_base(new.media_id)
+
+
+def remove_unused_thumbnail(db: Database, item: LibraryItem, thumbs_dir: Path) -> None:
+    """Delete ``item``'s local thumbnail once no row shows it any more: only inside the
+    app's thumbs folder. Best effort: a leftover thumbnail is harmless."""
+    if not item.thumbnail_path or db.thumbnail_shared(item):
+        return
+    path = Path(item.thumbnail_path).resolve()
+    if not path.is_relative_to(thumbs_dir.resolve()) or not path.is_file():
+        return
+    try:
+        path.unlink()
+    except OSError as exc:
+        log.warning("Could not remove thumbnail %s: %s", path, exc)
 
 
 def _progress_changes(update: ProgressUpdate) -> dict[str, object]:
@@ -163,6 +216,8 @@ class JobManager:
         self._live_lock = threading.RLock()
         self._wakeup = asyncio.Event()
         self._parent_lock = asyncio.Lock()
+        # Media being downloaded right now -> set when that job ends. Event loop only.
+        self._busy_media: dict[MediaKey, asyncio.Event] = {}
         self._dispatcher: asyncio.Task[None] | None = None
         self._stopping = False
 
@@ -344,6 +399,7 @@ class JobManager:
         finally:
             with self._live_lock:
                 self._live.pop(job_id, None)
+            release_claims(job_id)
             self._ensure_not_running(job_id)
         if job.parent_id is not None:
             await self._refresh_parent(job.parent_id)
@@ -391,17 +447,40 @@ class JobManager:
             media_id = job.entry.media_id if job.entry else None
             parent = self._db.get_job(job.parent_id)
             playlist_title = parent.title if parent else None
-        existing = self._find_duplicate(job, media_id, settings)
-        if existing is not None:
-            self._finish(
-                job.id,
-                JobStatus.SKIPPED,
-                progress=1.0,
-                library_item_ids=[existing.id],
-                title=job.title or existing.title,
-            )
+        key = media_key(job, media_id)
+        await self._take_media(key, cancel)
+        try:
+            existing = self._find_duplicate(job, media_id, settings)
+            if existing is not None:
+                self._finish(
+                    job.id,
+                    JobStatus.SKIPPED,
+                    progress=1.0,
+                    library_item_ids=[existing.id],
+                    title=job.title or existing.title,
+                )
+                return
+            await self._download(job, cancel, settings, playlist_title)
+        finally:
+            self._free_media(key)
+
+    async def _take_media(self, key: MediaKey | None, cancel: threading.Event) -> None:
+        """One job per media at a time: a twin (same video in two playlists, the same URL
+        sent twice) waits here until the first one ends, then re-checks the library.
+        Check and take happen without an ``await`` in between (event loop only)."""
+        if key is None:
             return
-        await self._download(job, cancel, settings, playlist_title)
+        while (busy := self._busy_media.get(key)) is not None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(busy.wait(), TWIN_POLL)
+            if cancel.is_set():
+                raise JobCancelledError
+        self._busy_media[key] = asyncio.Event()
+
+    def _free_media(self, key: MediaKey | None) -> None:
+        busy = self._busy_media.pop(key, None) if key is not None else None
+        if busy is not None:
+            busy.set()
 
     def _apply_inspect(self, job: Job, result: InspectResult) -> Job | None:
         return self._change(
@@ -417,7 +496,7 @@ class JobManager:
     def _find_duplicate(
         self, job: Job, media_id: str | None, settings: Settings
     ) -> LibraryItem | None:
-        if not settings.skip_existing or not media_id:
+        if not settings.skip_existing or not media_id or job.engine == _GALLERY_ENGINE:
             return None
         family = dedupe_family(job)
         if family is None:
@@ -445,12 +524,17 @@ class JobManager:
         new_items = await asyncio.to_thread(engine.download, ctx)
         if not new_items:
             raise EngineError(ErrorCode.UNKNOWN, "The engine finished without producing a file")
-        self._complete(job.id, new_items)
+        # Indexing stats files and looks rows up by path: keep it off the event loop.
+        gallery = job.engine == _GALLERY_ENGINE
+        items = await asyncio.to_thread(self._index_all, job.id, new_items, gallery=gallery)
+        self._complete(job.id, items)
 
-    def _complete(self, job_id: str, new_items: Sequence[NewLibraryItem]) -> None:
-        items = [self._db.insert_item(new, job_id=job_id) for new in new_items]
-        for item in items:
-            self._events.publish("library", {"action": "added", "item": item})
+    def _index_all(
+        self, job_id: str, new_items: Sequence[NewLibraryItem], *, gallery: bool
+    ) -> list[LibraryItem]:
+        return [self._index(new, job_id, gallery=gallery) for new in new_items]
+
+    def _complete(self, job_id: str, items: Sequence[LibraryItem]) -> None:
         current = self._current(job_id)
         size = sum(item.file_size for item in items)
         completed: dict[str, object] = {
@@ -469,6 +553,26 @@ class JobManager:
         if size > 0:  # the final file(s), not the last stream the engine reported
             completed["total_bytes"] = completed["downloaded_bytes"] = size
         self._update(job_id, completed, frozenset({JobStatus.RUNNING, JobStatus.CANCELED}))
+
+    def _index(self, new: NewLibraryItem, job_id: str, *, gallery: bool) -> LibraryItem:
+        """Library row for a produced file (runs in a thread). The file at that path is now
+        described by this download, so no row naming it keeps old data. A row already
+        naming it (gallery-dl reports files it skipped, under whatever gallery id this run
+        has; or the file was deleted and downloaded again, maybe as other media) is
+        rewritten and keeps its id and date, so job links to it still work; extra rows
+        for the file are dropped (``Database.index_file``)."""
+        same_media = functools.partial(_same_media, new=new, gallery=gallery)
+        indexed = self._db.index_file(new, job_id=job_id, same_media=same_media)
+        item = indexed.item
+        for gone in indexed.removed:
+            self._events.publish("library", {"action": "removed", "item": gone})
+        action = "added" if indexed.refreshed is None else "updated"
+        self._events.publish("library", {"action": action, "item": item})
+        stale = [*indexed.removed, *([indexed.refreshed] if indexed.refreshed else [])]
+        for old in stale:
+            if old.thumbnail_path != item.thumbnail_path:
+                remove_unused_thumbnail(self._db, old, self._thumbs_dir)
+        return item
 
     # ------------------------------------------------------------------ collections
 

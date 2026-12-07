@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -247,3 +248,97 @@ def test_trashing_the_last_file_prunes_empty_folders_inside_downloads(
     assert (downloady_dirs.downloads / "Music").is_dir()  # still holds "Other"
     assert Path(keep.file_path).exists()
     assert downloady_dirs.downloads.is_dir()
+
+
+def test_deleting_a_file_another_item_still_uses_only_drops_the_row(
+    api: Api, downloady_dirs: Dirs, no_trash: list[str]
+) -> None:
+    # Arrange: two rows for one file (a gallery added twice before the fix).
+    path = downloady_dirs.downloads / "Images" / "web" / "pic.jpg"
+    first = add_item(api, path, kind=MediaKind.IMAGE)
+    second = add_item(api, path, kind=MediaKind.IMAGE)
+
+    # Act
+    response = api.client.delete(f"/api/library/{first.id}?delete_file=true", headers=api.auth)
+
+    # Assert
+    assert response.status_code == 204
+    assert no_trash == []
+    assert path.is_file()
+    assert api.client.get(f"/api/library/{first.id}", headers=api.auth).status_code == 404
+    assert api.client.get(f"/api/library/{second.id}", headers=api.auth).status_code == 200
+
+
+def _thumb(api: Api, name: str) -> Path:
+    thumbs = state(api).paths.thumbs_dir
+    thumbs.mkdir(parents=True, exist_ok=True)
+    path = thumbs / name
+    path.write_bytes(b"\xff\xd8\xff")
+    return path
+
+
+def test_delete_removes_the_items_thumbnail(api: Api, downloady_dirs: Dirs) -> None:
+    thumb = _thumb(api, "job-1.jpg")
+    item = add_item(api, downloady_dirs.downloads / "a.mp4", thumbnail_path=str(thumb))
+
+    response = api.client.delete(f"/api/library/{item.id}", headers=api.auth)
+
+    assert response.status_code == 204
+    assert not thumb.exists()
+
+
+def test_delete_keeps_a_thumbnail_another_item_uses(api: Api, downloady_dirs: Dirs) -> None:
+    thumb = _thumb(api, "shared.jpg")
+    item = add_item(api, downloady_dirs.downloads / "a.mp4", thumbnail_path=str(thumb))
+    add_item(api, downloady_dirs.downloads / "b.mp4", thumbnail_path=str(thumb))
+
+    api.client.delete(f"/api/library/{item.id}", headers=api.auth)
+
+    assert thumb.is_file()
+
+
+def test_delete_never_removes_a_thumbnail_outside_the_thumbs_folder(
+    api: Api, downloady_dirs: Dirs
+) -> None:
+    outside = downloady_dirs.downloads / "cover.jpg"
+    outside.parent.mkdir(parents=True, exist_ok=True)
+    outside.write_bytes(b"\xff\xd8\xff")
+    item = add_item(api, downloady_dirs.downloads / "a.mp4", thumbnail_path=str(outside))
+
+    api.client.delete(f"/api/library/{item.id}", headers=api.auth)
+
+    assert outside.is_file()
+
+
+def test_delete_runs_its_path_lookups_off_the_event_loop(
+    api: Api, clip: LibraryItem, no_trash: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = state(api).db
+    on_loop: list[bool] = []
+
+    def spy(lookup: Any) -> Any:
+        def wrapped(item: LibraryItem) -> bool:
+            on_loop.append(_loop_running())
+            result: bool = lookup(item)
+            return result
+
+        return wrapped
+
+    monkeypatch.setattr(db, "file_shared", spy(db.file_shared))
+    monkeypatch.setattr(db, "thumbnail_shared", spy(db.thumbnail_shared))
+    thumb = _thumb(api, "lookup.jpg")
+    item = add_item(api, Path(clip.file_path).with_name("b.mp4"), thumbnail_path=str(thumb))
+
+    response = api.client.delete(f"/api/library/{item.id}?delete_file=true", headers=api.auth)
+
+    assert response.status_code == 204
+    assert on_loop == [False, False]
+    assert not thumb.exists()
+
+
+def _loop_running() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True

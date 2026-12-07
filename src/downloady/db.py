@@ -10,9 +10,10 @@ from __future__ import annotations
 import sqlite3
 import threading
 import uuid
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -27,7 +28,7 @@ from downloady.models import (
     utcnow,
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 _MIGRATIONS: dict[int, Sequence[str]] = {
     1: (
@@ -62,6 +63,11 @@ _MIGRATIONS: dict[int, Sequence[str]] = {
         "CREATE INDEX idx_library_kind ON library(kind)",
         "CREATE INDEX idx_library_created ON library(created_at)",
     ),
+    # Not UNIQUE: databases from older versions can hold several rows for one file
+    # (index_file folds them into one the next time that file is downloaded).
+    2: ("CREATE INDEX IF NOT EXISTS idx_library_path ON library(file_path)",),
+    # Candidates for "the same file" on case-insensitive disks (see index_file).
+    3: ("CREATE INDEX IF NOT EXISTS idx_library_path_nocase ON library(file_path COLLATE NOCASE)",),
 }
 
 JobFilter = Literal["active", "finished", "all"]
@@ -69,6 +75,8 @@ LibrarySort = Literal["newest", "oldest", "title", "artist", "size"]
 
 AUDIO_FAMILY: frozenset[MediaKind] = frozenset({MediaKind.MUSIC, MediaKind.AUDIO})
 VIDEO_FAMILY: frozenset[MediaKind] = frozenset({MediaKind.VIDEO})
+IMAGE_FAMILY: frozenset[MediaKind] = frozenset({MediaKind.IMAGE})
+FILE_FAMILY: frozenset[MediaKind] = frozenset({MediaKind.FILE})
 
 _SORTS: dict[str, str] = {
     "newest": "created_at DESC, rowid DESC",
@@ -109,6 +117,85 @@ def _search_text(item: NewLibraryItem) -> str:
 
 def _placeholders(values: Sequence[object]) -> str:
     return ",".join("?" for _ in values)
+
+
+_INSERT_ITEM = (
+    "INSERT INTO library(id, job_id, kind, platform, media_id, title, artist, album,"
+    " uploader, search, file_path, file_size, created_at, data)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_UPDATE_ITEM = (
+    "UPDATE library SET job_id = ?, kind = ?, platform = ?, media_id = ?, title = ?,"
+    " artist = ?, album = ?, uploader = ?, search = ?, file_path = ?, file_size = ?,"
+    " created_at = ?, data = ? WHERE id = ?"
+)
+# NOCASE folds ASCII only: enough for the names the organizer writes.
+_ROWS_FOR_PATH = (
+    "SELECT data FROM library WHERE file_path = ? COLLATE NOCASE ORDER BY created_at, rowid"
+)
+_FILE_SHARED = "SELECT 1 FROM library WHERE file_path = ? AND id != ? LIMIT 1"
+
+
+@dataclass(frozen=True)
+class IndexedFile:
+    """What ``Database.index_file`` did for one file."""
+
+    item: LibraryItem  # the row for the file now
+    refreshed: LibraryItem | None  # that row before, if an existing row was rewritten
+    removed: tuple[LibraryItem, ...]  # extra rows for the same file, dropped
+
+
+def _same_file(stored: str, produced: str) -> bool:
+    """``stored`` names the file at ``produced``: the same string, or another spelling of
+    it on a case-insensitive disk (where both resolve to the same file)."""
+    if stored == produced:
+        return True
+    try:
+        return Path(stored).samefile(produced)
+    except OSError:
+        return False
+
+
+def _library_item(
+    new: NewLibraryItem,
+    *,
+    job_id: str | None,
+    item_id: str | None = None,
+    created_at: datetime | None = None,
+) -> LibraryItem:
+    """A row for ``new``: size and extension are read from the file as it is now."""
+    path = Path(new.file_path)
+    try:
+        size = path.stat().st_size
+    except OSError:
+        size = 0
+    return LibraryItem(
+        **new.model_dump(),
+        id=item_id or uuid.uuid4().hex,
+        job_id=job_id,
+        file_size=size,
+        ext=path.suffix.lower().lstrip("."),
+        created_at=created_at or utcnow(),
+    )
+
+
+def _item_row(item: LibraryItem) -> tuple[object, ...]:
+    return (
+        item.id,
+        item.job_id,
+        item.kind.value,
+        item.platform,
+        item.media_id,
+        item.title,
+        item.artist,
+        item.album,
+        item.uploader,
+        _search_text(item),
+        item.file_path,
+        item.file_size,
+        item.created_at.isoformat(),
+        item.model_dump_json(),
+    )
 
 
 class Database:
@@ -276,42 +363,48 @@ class Database:
     # ------------------------------------------------------------------ library
 
     def insert_item(self, new: NewLibraryItem, *, job_id: str | None = None) -> LibraryItem:
-        path = Path(new.file_path)
-        try:
-            size = path.stat().st_size
-        except OSError:
-            size = 0
-        item = LibraryItem(
-            **new.model_dump(),
-            id=uuid.uuid4().hex,
-            job_id=job_id,
-            file_size=size,
-            ext=path.suffix.lower().lstrip("."),
-            created_at=utcnow(),
-        )
+        item = _library_item(new, job_id=job_id)
         with self._tx() as conn:
-            conn.execute(
-                "INSERT INTO library(id, job_id, kind, platform, media_id, title, artist, album,"
-                " uploader, search, file_path, file_size, created_at, data)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    item.id,
-                    job_id,
-                    item.kind.value,
-                    item.platform,
-                    item.media_id,
-                    item.title,
-                    item.artist,
-                    item.album,
-                    item.uploader,
-                    _search_text(item),
-                    item.file_path,
-                    item.file_size,
-                    item.created_at.isoformat(),
-                    item.model_dump_json(),
-                ),
-            )
+            conn.execute(_INSERT_ITEM, _item_row(item))
         return item
+
+    def index_file(
+        self,
+        new: NewLibraryItem,
+        *,
+        job_id: str | None,
+        same_media: Callable[[LibraryItem], bool],
+    ) -> IndexedFile:
+        """Index a file just produced. Lookup and write are one transaction, so two jobs
+        reporting the same file at once cannot both add a row. A file keeps one row, which
+        keeps its id and date (jobs link to it) but takes everything else from ``new``:
+        the oldest row for which ``same_media`` holds, else the oldest row naming the file.
+        A row of the same media also keeps its media id (gallery-dl numbers a gallery's
+        files per run). Every other row naming the file is deleted. Without any, ``new``
+        gets a fresh row."""
+        with self._tx() as conn:
+            known = self._rows_for_file(conn, new.file_path)
+            same = next((row for row in known if same_media(row)), None)
+            keep = same or next(iter(known), None)
+            removed = tuple(row for row in known if row is not keep)
+            conn.executemany("DELETE FROM library WHERE id = ?", [(r.id,) for r in removed])
+            if keep is None:
+                item = _library_item(new, job_id=job_id)
+                conn.execute(_INSERT_ITEM, _item_row(item))
+            else:
+                fresh = new if same is None else new.model_copy(update={"media_id": same.media_id})
+                item = _library_item(
+                    fresh, job_id=job_id, item_id=keep.id, created_at=keep.created_at
+                )
+                values = _item_row(item)
+                conn.execute(_UPDATE_ITEM, (*values[1:], values[0]))
+        return IndexedFile(item=item, refreshed=keep, removed=removed)
+
+    def _rows_for_file(self, conn: sqlite3.Connection, file_path: str) -> list[LibraryItem]:
+        """Rows naming the file at ``file_path``, oldest first (caller holds the lock)."""
+        rows = conn.execute(_ROWS_FOR_PATH, (file_path,)).fetchall()
+        items = [self._to_item(row) for row in rows]
+        return [item for item in items if _same_file(item.file_path, file_path)]
 
     @staticmethod
     def _to_item(row: sqlite3.Row) -> LibraryItem:
@@ -372,7 +465,8 @@ class Database:
     def find_existing(
         self, platform: str, media_id: str, kinds: frozenset[MediaKind]
     ) -> LibraryItem | None:
-        """Dedupe lookup: an item of the same family whose file still exists."""
+        """Dedupe lookup: an item of the same family whose file still exists. Exact,
+        case-sensitive ``media_id`` match (gallery jobs never get here, see jobs.py)."""
         values = [k.value for k in kinds]
         marks = _placeholders(values)
         sql = (
@@ -385,3 +479,18 @@ class Database:
             if not item.missing:
                 return item
         return None
+
+    def file_shared(self, item: LibraryItem) -> bool:
+        """Another row points at the same file (same path string)."""
+        return bool(self._query(_FILE_SHARED, (item.file_path, item.id)))
+
+    def thumbnail_shared(self, item: LibraryItem) -> bool:
+        """Another row uses the same thumbnail file."""
+        if not item.thumbnail_path:
+            return False
+        rows = self._query(
+            "SELECT 1 FROM library WHERE json_extract(data, '$.thumbnail_path') = ?"
+            " AND id != ? LIMIT 1",
+            (item.thumbnail_path, item.id),
+        )
+        return bool(rows)

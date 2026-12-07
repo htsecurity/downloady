@@ -15,6 +15,7 @@ from send2trash import send2trash
 
 from downloady.api.deps import State, TokenRequired
 from downloady.db import LibraryQuery, LibrarySort
+from downloady.jobs import remove_unused_thumbnail
 from downloady.models import LibraryFacets, LibraryItem, LibraryList, MediaKind
 from downloady.organizer import prune_empty_dirs
 from downloady.system import can_reveal
@@ -172,7 +173,9 @@ async def reveal(item_id: str, state: State) -> Response:
 async def delete_item(item_id: str, state: State, delete_file: bool = False) -> Response:
     item = _item_or_404(state, item_id)
     path = Path(item.file_path)
-    if delete_file and path.exists():
+    # Another row still shows this file (e.g. the same gallery added twice): drop only
+    # this row, never trash a file the library still uses. Path lookups run in a thread.
+    if delete_file and path.exists() and not await asyncio.to_thread(state.db.file_shared, item):
         try:
             await asyncio.to_thread(send2trash, str(path))
         except OSError as exc:
@@ -182,6 +185,7 @@ async def delete_item(item_id: str, state: State, delete_file: bool = False) -> 
             ) from exc
         root = Path(state.settings.get().download_dir).expanduser()
         await asyncio.to_thread(prune_empty_dirs, path.parent, root)
+    await asyncio.to_thread(remove_unused_thumbnail, state.db, item, state.paths.thumbs_dir)
     if state.db.delete_item(item_id):
         state.events.publish("library", {"action": "removed", "item": item})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
