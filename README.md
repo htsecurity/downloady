@@ -224,6 +224,8 @@ Built on [yt-dlp](https://github.com/yt-dlp/yt-dlp), [ytmusicapi](https://github
 [gallery-dl](https://github.com/mikf/gallery-dl), [mutagen](https://github.com/quodlibet/mutagen),
 [FFmpeg](https://ffmpeg.org), [FastAPI](https://fastapi.tiangolo.com) and [React](https://react.dev).
 
+Made by [htsecurity](https://github.com/htsecurity). You'll find my other apps at [htsecurity.github.io](https://htsecurity.github.io/en/).
+
 ## License
 
 [MIT](LICENSE). Dependencies keep their own licences.

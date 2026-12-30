@@ -226,6 +226,8 @@ Hecho sobre [yt-dlp](https://github.com/yt-dlp/yt-dlp), [ytmusicapi](https://git
 [gallery-dl](https://github.com/mikf/gallery-dl), [mutagen](https://github.com/quodlibet/mutagen),
 [FFmpeg](https://ffmpeg.org), [FastAPI](https://fastapi.tiangolo.com) y [React](https://react.dev).
 
+Hecho por [htsecurity](https://github.com/htsecurity). Mis otras aplicaciones están en [htsecurity.github.io](https://htsecurity.github.io/).
+
 ## Licencia
 
 [MIT](LICENSE). Las dependencias mantienen sus propias licencias.
